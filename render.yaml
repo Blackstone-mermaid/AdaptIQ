@@ -1,0 +1,48 @@
+services:
+  # Frontend (Vite + React)
+  - type: web
+    name: adaptive-learning-frontend
+    runtime: static
+    buildCommand: cd frontend && npm install && npm run build
+    publishPath: frontend/dist
+    envVars:
+      - key: VITE_API_URL
+        value: https://adaptive-learning-backend.onrender.com
+
+  # Backend (FastAPI + Python)
+  - type: web
+    name: adaptive-learning-backend
+    runtime: python
+    buildCommand: cd backend && pip install -r requirements.txt
+    startCommand: cd backend && python startup_script.py
+    envVars:
+      - key: DATABASE_URL
+        sync: false # Set in Render dashboard
+      - key: SECRET_KEY
+        sync: false # Set in Render dashboard
+      - key: XAI_API_KEY
+        sync: false # Set in Render dashboard
+      - key: XAI_MODEL
+        value: grok-4.3
+      - key: AI_TIMEOUT
+        value: 90
+      - key: DB_ECHO
+        value: false
+      - key: RL_ALPHA
+        value: 0.15
+      - key: RL_GAMMA
+        value: 0.95
+      - key: RL_EPSILON
+        value: 0.10
+      - key: RL_MIN_EPSILON
+        value: 0.01
+      - key: RL_DECAY
+        value: 0.995
+      - key: ENVIRONMENT
+        value: production
+      - key: LOG_LEVEL
+        value: INFO
+      - key: ACCESS_TOKEN_EXPIRE_MINUTES
+        value: 1440
+      - key: ALGORITHM
+        value: HS256

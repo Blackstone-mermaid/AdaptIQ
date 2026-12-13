@@ -1,0 +1,78 @@
+import axios from 'axios'
+
+// Use proxy in development, direct URL in production
+const isDev = import.meta.env.DEV
+const API_URL = isDev ? '/api' : (import.meta.env.VITE_API_URL || '/api')
+const api = axios.create({ baseURL: API_URL })
+
+api.interceptors.request.use(cfg => {
+  const token = localStorage.getItem('token')
+  if (token) cfg.headers.Authorization = `Bearer ${token}`
+  return cfg
+})
+api.interceptors.response.use(r => r, err => {
+  if (err.response?.status === 401) {
+    localStorage.removeItem('token'); localStorage.removeItem('user')
+    window.location.href = '/login'
+  }
+  return Promise.reject(err)
+})
+
+export const authAPI = {
+  register: d => api.post('/auth/register', d),
+  login: d => api.post('/auth/login', d),
+  me: () => api.get('/auth/me'),
+  completeOnboarding: d => api.post('/auth/onboarding', d),
+  updateSubjects: d => api.put('/auth/subjects', d),
+}
+export const quizAPI = {
+  submit: d => api.post('/quiz/submit', d),
+  getRLState: () => api.get('/quiz/rl-state'),
+  getRLProfile: (includeQ = false) => api.get('/quiz/rl-profile', { params: { include_q_table: includeQ } }),
+  getRLDataset: (format = 'json') => api.get('/quiz/rl-dataset', { params: { format } }),
+}
+export const analyticsAPI = {
+  getSummary: () => api.get('/analytics/summary'),
+  getHeatmap: () => api.get('/analytics/heatmap'),
+  getMastery: () => api.get('/analytics/mastery'),
+  getResponseTimes: () => api.get('/analytics/response-times'),
+}
+export const masteryAPI = { getAll: () => api.get('/mastery/') }
+export const recommendationsAPI = { getAll: () => api.get('/recommendations/') }
+export const phi3API = {
+  getStatus: () => api.get('/phi3/status'),
+  validateSubject: d => api.post('/phi3/validate-subject', d),
+  generate: d => api.post('/phi3/generate', d),
+}
+export const roomsAPI = {
+  list: () => api.get('/rooms'),
+  create: d => api.post('/rooms', d),
+  get: id => api.get(`/rooms/${id}`),
+  remove: id => api.delete(`/rooms/${id}`),
+  createTopic: (roomId, d) => api.post(`/rooms/${roomId}/topics`, d),
+}
+export const topicsAPI = {
+  get: id => api.get(`/topics/${id}`),
+  remove: id => api.delete(`/topics/${id}`),
+  upload: (id, file) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return api.post(`/topics/${id}/resources`, fd, { headers: { 'Content-Type': 'multipart/form-data' } })
+  },
+  deleteResource: (id, rid) => api.delete(`/topics/${id}/resources/${rid}`),
+  generateNotes: id => api.post(`/topics/${id}/generate-notes`),
+  createAssessment: (id, d) => api.post(`/topics/${id}/assessments`, d),
+  submitAssessment: (id, d) => api.post(`/topics/${id}/assessments/submit`, d),
+  logEvent: (id, d) => api.post(`/topics/${id}/events`, d),
+  events: (id, limit = 50) => api.get(`/topics/${id}/events`, { params: { limit } }),
+  revisionPlan: id => api.get(`/topics/${id}/revision-plan`),
+}
+export const tutorAPI = {
+  history: id => api.get(`/topics/${id}/tutor/history`),
+  chat: (id, d) => api.post(`/topics/${id}/tutor/chat`, d),
+  clear: id => api.delete(`/topics/${id}/tutor/history`),
+}
+export const learningAPI = {
+  analytics: () => api.get('/analytics/learning'),
+}
+export default api
