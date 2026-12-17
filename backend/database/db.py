@@ -138,6 +138,7 @@ def create_tables():
         bind=engine
     )
 
+    ensure_schema_migrations()
     ensure_indexes()
 
 
@@ -193,3 +194,47 @@ def test_connection():
         )
 
         return False
+
+# ============================================================
+# Column migrations for existing databases (SQLite + Postgres)
+# create_all() never ALTERs existing tables, so columns added to
+# models after first deploy are applied here, idempotently.
+# ============================================================
+
+COLUMN_MIGRATIONS = [
+    # (table, column, "TYPE")
+    ("study_rooms", "subject", "VARCHAR(150)"),
+    ("topic_rooms", "notes_saved", "BOOLEAN DEFAULT 0"),
+    ("topic_rooms", "notes_saved_at", "DATETIME"),
+    ("topic_rooms", "draft_modified", "BOOLEAN DEFAULT 0"),
+    ("topic_rooms", "notes_version", "INTEGER DEFAULT 0"),
+]
+
+
+def _existing_columns(conn, table: str) -> set:
+    try:
+        if engine.dialect.name == "sqlite":
+            rows = conn.execute(text(f"PRAGMA table_info({table})")).fetchall()
+            return {r[1] for r in rows}
+        rows = conn.execute(text(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = :t"
+        ), {"t": table}).fetchall()
+        return {r[0] for r in rows}
+    except Exception:
+        return set()
+
+
+def ensure_schema_migrations():
+    """Add missing columns to existing tables. Never drops data."""
+    try:
+        with engine.begin() as conn:
+            for table, column, coltype in COLUMN_MIGRATIONS:
+                if column in _existing_columns(conn, table):
+                    continue
+                conn.execute(text(
+                    f"ALTER TABLE {table} ADD COLUMN {column} {coltype}"
+                ))
+                print(f"migrated: {table}.{column}")
+    except Exception as e:
+        print(f"ensure_schema_migrations skipped: {e}")

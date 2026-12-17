@@ -24,6 +24,7 @@ export const authAPI = {
   me: () => api.get('/auth/me'),
   completeOnboarding: d => api.post('/auth/onboarding', d),
   updateSubjects: d => api.put('/auth/subjects', d),
+  getSubjects: () => api.get('/auth/subjects'),
 }
 export const quizAPI = {
   submit: d => api.post('/quiz/submit', d),
@@ -59,10 +60,21 @@ export const topicsAPI = {
     fd.append('file', file)
     return api.post(`/topics/${id}/resources`, fd, { headers: { 'Content-Type': 'multipart/form-data' } })
   },
+  uploadBatch: (id, files) => {
+    const fd = new FormData()
+    files.forEach(f => fd.append('files', f))
+    return api.post(`/topics/${id}/resources/batch`, fd, { headers: { 'Content-Type': 'multipart/form-data' } })
+  },
   deleteResource: (id, rid) => api.delete(`/topics/${id}/resources/${rid}`),
   generateNotes: id => api.post(`/topics/${id}/generate-notes`),
+  modifyNotes: (id, instruction) => api.post(`/topics/${id}/notes/modify`, { instruction }),
+  saveNotes: id => api.post(`/topics/${id}/notes/save`),
+  noteVersions: id => api.get(`/topics/${id}/notes/versions`),
+  restoreNotes: (id, v) => api.post(`/topics/${id}/notes/restore/${v}`),
   createAssessment: (id, d) => api.post(`/topics/${id}/assessments`, d),
   submitAssessment: (id, d) => api.post(`/topics/${id}/assessments/submit`, d),
+  attempts: (id, limit = 20) => api.get(`/topics/${id}/attempts`, { params: { limit } }),
+  attempt: (id, aid) => api.get(`/topics/${id}/attempts/${aid}`),
   logEvent: (id, d) => api.post(`/topics/${id}/events`, d),
   events: (id, limit = 50) => api.get(`/topics/${id}/events`, { params: { limit } }),
   revisionPlan: id => api.get(`/topics/${id}/revision-plan`),

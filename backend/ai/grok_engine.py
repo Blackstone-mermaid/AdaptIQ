@@ -63,7 +63,7 @@ def _resolve_provider() -> Tuple[str, str, str, str]:
 _PROVIDER, _API_KEY, _BASE_URL, _DEFAULT_MODEL = _resolve_provider()
 
 REQUEST_TIMEOUT = int(os.getenv("AI_TIMEOUT", "90"))
-MAX_RETRIES = int(os.getenv("AI_MAX_RETRIES", "3"))
+MAX_RETRIES = int(os.getenv("AI_MAX_RETRIES", "6"))
 
 # Updated at runtime; shown by /status so you can see the real problem.
 _state: Dict[str, Any] = {
@@ -159,7 +159,9 @@ def extract_json(text: str) -> Dict[str, Any]:
 class GrokError(Exception):
     """Raised for API failures. `retryable` controls the retry loop."""
 
-    def __init__(self, message: str, status: Optional[int] = None, retryable: bool = False):
+    def __init__(self, message: str, status: Optional[int] = None,
+                 retryable: bool = False, retry_after: Optional[float] = None):
+        self.retry_after = retry_after
         super().__init__(message)
         self.status = status
         self.retryable = retryable
@@ -188,7 +190,18 @@ def _explain_http_error(status: int, body: str) -> GrokError:
             status,
         )
     if status == 429:
-        return GrokError(f"429 rate limited. ({snippet})", status, retryable=True)
+        # Groq tells us exactly how long to wait: "try again in 23.5s"
+        wait = None
+        m = re.search(r"try again in ([0-9.]+)s", body or "", re.IGNORECASE)
+        if m:
+            try:
+                wait = float(m.group(1))
+            except ValueError:
+                wait = None
+        return GrokError(
+            f"429 rate limited. ({snippet})", status,
+            retryable=True, retry_after=wait,
+        )
     if status >= 500:
         return GrokError(f"{status} {provider} server error. ({snippet})", status, retryable=True)
     return GrokError(f"HTTP {status}: {snippet}", status)
@@ -237,6 +250,7 @@ async def _chat_once(client: httpx.AsyncClient, prompt: str) -> str:
             {"role": "user", "content": prompt},
         ],
         "temperature": 0.7,
+        "max_tokens": 8000,
         "response_format": {"type": "json_object"},
     }
 
@@ -305,7 +319,12 @@ async def _grok_request(prompt: str) -> str:
                 )
 
             if attempt < MAX_RETRIES:
-                delay = 2 ** (attempt - 1)
+                # honour provider wait hints (Groq TPM windows need 10-60s)
+                hinted = getattr(last_exc, "retry_after", None)
+                if hinted:
+                    delay = min(hinted + 1.5, 90.0)
+                else:
+                    delay = min(2 ** (attempt - 1) * 5, 60.0)
                 logger.warning(
                     "Grok attempt %d/%d failed: %s - retrying in %ss",
                     attempt, MAX_RETRIES, last_exc, delay,
@@ -500,55 +519,166 @@ async def generate_questions(
 # ============================================================
 
 NOTE_SECTIONS = [
-    "concept",        # beginner-friendly explanation
-    "intermediate",   # deeper understanding
-    "advanced",       # interview-level
-    "definitions",    # core terminology
-    "formulas",       # key formulas (or "N/A")
-    "cheatsheet",     # quick revision guide
-    "mindmap",        # topic relationships (text outline)
-    "examples",       # real-life examples
-    "mistakes",       # common mistakes / misconceptions
-    "interview",      # important interview questions + answers
-    "summary",        # last-minute revision notes
+    "introduction",   # topic intro + why it matters
+    "concept",        # core concepts explained step by step
+    "definitions",    # important definitions & terminology
+    "subtopics",      # breakdown of subtopics
+    "detailed",       # in-depth explanations (algorithms, derivations, diagrams-in-text)
+    "examples",       # real-world / worked examples
+    "formulas",       # key formulas (or "Not applicable")
+    "comparison",     # comparison tables where relevant
+    "advantages",     # advantages & disadvantages / applications
+    "misconceptions", # common mistakes & misconceptions
+    "exam_points",    # important examination points
+    "interview",      # interview / exam questions with answers
+    "summary",        # concise summary
+    "key_takeaways",  # key takeaways + revision points
 ]
 
-NOTES_PROMPT = """You are an expert teacher creating a complete study guide.
+NOTES_PROMPT = """You are an expert professor creating comprehensive college-level
+study notes for exam preparation.
 
+Subject: {subject}
 Topic: {topic}
 {context_block}
 Learning goal: {goal}
 
-Write a JSON object with EXACTLY these keys, each containing a study-guide
-section as a STRING (markdown allowed: headings, bullets, tables):
+Write a JSON object with EXACTLY these keys. Each value is a STRING containing
+markdown study-note content (headings, bullets, tables, LaTeX-ish math like
+$E=mc^2$, code blocks where relevant):
 
 {section_list}
 
 Rules:
-- "concept": beginner-friendly explanation of the whole topic.
-- "intermediate": deeper concepts and how they connect.
-- "advanced": interview-level / expert understanding.
-- "definitions": bullet list of core terms with 1-line definitions.
-- "formulas": key formulas if applicable, else "Not applicable for this topic."
-- "cheatsheet": ultra-compact revision bullets.
-- "mindmap": text outline showing how subtopics relate (use indentation).
-- "examples": 3-5 real-life/practical examples.
-- "mistakes": frequent misconceptions and how to avoid them.
-- "interview": 8-12 important interview questions each followed by a short answer.
-- "summary": one-page last-minute revision notes.
+- Produce DETAILED, academically rigorous content - this is for real study,
+  not a summary. Each section should be substantial (150-400 words typical).
+- ADAPT the depth to the subject: OS/CS topics need algorithms, pseudocode,
+  complexity and technical examples; Math needs derivations and solved
+  problems; Humanities need chronology and key events. Do not force
+  irrelevant content - if a section genuinely does not apply, write a single
+  line saying so.
+- GROUND the notes in the uploaded reference material when provided: prefer
+  its terminology, notation, examples and emphasis. Where the material is
+  silent, supplement from your own expertise. If documents conflict or seem
+  wrong, note the uncertainty briefly instead of inventing facts.
+- "detailed": the heart of the notes - step-by-step explanations,
+  algorithms/pseudocode where applicable, worked examples.
+- "comparison": markdown tables comparing related concepts/approaches.
+- "exam_points": facts examiners love to test - edge cases, common traps,
+  must-remember numbers/formulas.
+- "interview": 8-12 questions each followed by a concise model answer.
+- "key_takeaways": bullet list of revision points for last-minute review.
 
 Return ONLY the JSON object, no markdown fences."""
+
+
+MODIFY_PLAN_PROMPT = """You are editing study notes for a student.
+
+Topic: {topic}
+Student's instruction: "{instruction}"
+
+The notes have these sections:
+{section_index}
+
+Decide which sections the instruction affects. Return ONLY a JSON object:
+{{"targets": ["section_key1", "section_key2"]}}
+Use ONLY keys from the list above. If the instruction is vague, pick the
+1-3 most relevant sections. Max 4 targets."""
+
+
+MODIFY_SECTION_PROMPT = """You are editing ONE section of study notes.
+
+Topic: {topic}
+Section: {section}
+Student's instruction: "{instruction}"
+
+Current section content:
+{section_body}
+
+Rewrite this section applying the instruction. Keep the same markdown
+style and academic depth. Return ONLY a JSON object:
+{{"text": "<full updated section text>"}}"""
+
+
+async def modify_study_notes(
+    subject: str,
+    topic: str,
+    instruction: str,
+    sections: Dict[str, str],
+) -> Tuple[Dict[str, str], Dict[str, Any]]:
+    """
+    Apply a natural-language edit instruction to note sections.
+
+    Two-phase approach (robust for large notes + small model output
+    limits):
+      1. ask the model WHICH sections the instruction targets
+      2. rewrite only those sections, one call each
+
+    Returns (updated_sections, meta); unchanged sections pass through.
+    """
+    meta = {"model": _state["model"], "error": None}
+    instruction = (instruction or "").strip()[:2000]
+    if not instruction or not sections:
+        return dict(sections), meta
+
+    # ---- phase 1: pick target sections ----
+    section_index = "\n".join(
+        f'- "{k}": {str(v)[:120].strip()}' for k, v in sections.items()
+    )
+    plan_prompt = MODIFY_PLAN_PROMPT.format(
+        topic=topic, instruction=instruction, section_index=section_index,
+    )
+    try:
+        raw = await _grok_request(plan_prompt)
+        parsed = extract_json(raw)
+        targets = parsed.get("targets", []) if isinstance(parsed, dict) else []
+        targets = [t for t in targets if t in sections][:4]
+        if not targets:
+            # fallback: let the model see everything is ambiguous -> concept+summary
+            targets = [k for k in ("concept", "summary") if k in sections] or list(sections)[:1]
+    except Exception as e:
+        meta["error"] = f"plan phase failed: {type(e).__name__}: {e}"
+        _state["last_error"] = meta["error"]
+        return dict(sections), meta
+
+    # ---- phase 2: rewrite each target section ----
+    updated = dict(sections)
+    changed = 0
+    for sec in targets:
+        body = str(sections.get(sec, ""))[:30000]
+        prompt = MODIFY_SECTION_PROMPT.format(
+            topic=topic, section=sec,
+            instruction=instruction, section_body=body,
+        )
+        try:
+            raw = await _grok_request(prompt)
+            parsed = extract_json(raw)
+            new_text = str(parsed.get("text", "")).strip()[:12000]
+            if new_text:
+                updated[sec] = new_text
+                changed += 1
+        except Exception as e:
+            logger.warning("Section '%s' modify failed: %s", sec, e)
+
+    if changed == 0 and targets:
+        meta["error"] = "section rewrite failed for all targets"
+    return updated, meta
 
 
 async def generate_study_notes(
     topic: str,
     goal: Optional[str],
     context_text: str,
-    max_chars_per_section: int = 4000,
+    subject: str = "",
+    max_chars_per_section: int = 8000,
+    batch_size: int = 2,
 ) -> Tuple[Dict[str, str], Dict[str, Any]]:
     """
     Generate the full structured study guide for a topic room.
-    Returns ({section: body}, meta). Falls back to {} + error meta on failure.
+
+    Sections are generated in small batches - a single 14-section JSON
+    response is too large for the model's output limit and gets
+    truncated. Returns ({section: body}, meta).
     """
     context_block = ""
     if context_text:
@@ -558,32 +688,60 @@ async def generate_study_notes(
             f"""{context_text}\n"""
         )
 
-    section_list = "\n".join(f'- "{s}": <content>' for s in NOTE_SECTIONS)
-    prompt = NOTES_PROMPT.format(
-        topic=topic,
-        context_block=context_block,
-        goal=goal or "general mastery",
-        section_list=section_list,
-    )
+    meta = {"model": _state["model"], "error": None, "batches": 0}
+    notes: Dict[str, str] = {}
 
-    meta = {"model": _state["model"], "error": None}
-    try:
-        raw = await _grok_request(prompt)
-        parsed = extract_json(raw)
-        notes = {
-            s: str(parsed.get(s, "")).strip()[:max_chars_per_section]
-            for s in NOTE_SECTIONS
-        }
-        notes = {k: v for k, v in notes.items() if v}
-        if not notes:
-            raise GrokError("Model returned no usable note sections.")
-        return notes, meta
-    except Exception as e:
-        meta["error"] = f"{type(e).__name__}: {e}"
-        _state["last_error"] = meta["error"]
-        _state["last_ok"] = False
-        logger.error("Notes generation failed: %s", meta["error"])
+    groups = [
+        NOTE_SECTIONS[i:i + batch_size]
+        for i in range(0, len(NOTE_SECTIONS), batch_size)
+    ]
+
+    for gi, group in enumerate(groups):
+        section_list = "\n".join(f'- "{s}": <content>' for s in group)
+        prompt = NOTES_PROMPT.format(
+            subject=subject or "General",
+            topic=topic,
+            context_block=context_block,
+            goal=goal or "general mastery",
+            section_list=section_list,
+        )
+        prompt += (
+            f"\n\n(This is part {gi + 1} of {len(groups)} of the guide - "
+            "write ONLY the sections listed above, at full depth.)"
+        )
+
+        try:
+            raw = await _grok_request(prompt)
+            parsed = extract_json(raw)
+            got = 0
+            for sec in group:
+                body = str(parsed.get(sec, "")).strip()[:max_chars_per_section]
+                if body:
+                    notes[sec] = body
+                    got += 1
+            for k, v in parsed.items():
+                if k in NOTE_SECTIONS and k not in notes and isinstance(v, str) and v.strip():
+                    notes[k] = v.strip()[:max_chars_per_section]
+            meta["batches"] += 1
+            if got == 0:
+                logger.warning(
+                    "Notes batch %d/%d returned no usable sections",
+                    gi + 1, len(groups),
+                )
+        except Exception as e:
+            err = f"{type(e).__name__}: {e}"
+            logger.error("Notes batch %d/%d failed: %s", gi + 1, len(groups), err)
+            if not notes:
+                meta["error"] = err
+                _state["last_error"] = err
+                _state["last_ok"] = False
+                return {}, meta
+            meta["error"] = f"partial: {err}"
+
+    if not notes:
+        meta["error"] = meta.get("error") or "Model returned no usable note sections."
         return {}, meta
+    return notes, meta
 
 
 # ============================================================
@@ -591,17 +749,26 @@ async def generate_study_notes(
 # ============================================================
 
 ASSESSMENT_TYPES = [
-    "mcq",          # 4 options, auto-graded
-    "truefalse",    # 2 options, auto-graded
-    "fillup",       # text answer, self-graded
-    "subjective",   # short answer, self-graded
-    "case",         # case-based question, self-graded
-    "coding",       # coding problem, self-graded
-    "interview",    # interview question, self-graded
+    "mcq",               # 4 options, auto-graded
+    "truefalse",         # 2 options, auto-graded
+    "assertion_reason",  # A/R combos, auto-graded
+    "fillup",            # text answer, AI-graded
+    "subjective",        # short answer, AI-graded
+    "long_answer",       # essay, AI-graded
+    "case",              # case-based, AI-graded
+    "scenario",          # scenario-based, AI-graded
+    "application",       # application/problem-solving, AI-graded
+    "coding",            # coding problem, AI-graded
+    "interview",         # interview question, AI-graded
+    "conceptual",        # conceptual explanation, AI-graded
 ]
+
+# auto-graded types need options+correct_answer; rest are AI/self graded
+AUTO_GRADED_TYPES = {"mcq", "truefalse", "assertion_reason"}
 
 ASSESSMENT_PROMPT = """You are an expert examiner creating a mixed-format assessment.
 
+Subject: {subject}
 Topic: {topic}
 {context_block}
 Difficulty mix: mostly {difficulty}; include a few one-step-easier and one-step-hard.
@@ -614,17 +781,27 @@ Return ONLY this JSON:
 {{"questions": [
   {{"type": "mcq", "question_text": "...", "options": ["..","..","..",".."], "correct_answer": 0, "explanation": "..."}},
   {{"type": "truefalse", "question_text": "... (True or False?)", "options": ["True","False"], "correct_answer": 0, "explanation": "..."}},
+  {{"type": "assertion_reason", "question_text": "Assertion (A): ... Reason (R): ...", "options": ["Both A and R are true and R is the correct explanation of A","Both A and R are true but R is NOT the correct explanation of A","A is true but R is false","A is false but R is true"], "correct_answer": 0, "explanation": "..."}},
   {{"type": "fillup", "question_text": "Complete: ...", "model_answer": "...", "explanation": "..."}},
   {{"type": "subjective", "question_text": "...", "model_answer": "...", "explanation": "..."}},
+  {{"type": "long_answer", "question_text": "Explain/Discuss ...", "model_answer": "structured key points", "explanation": "..."}},
   {{"type": "case", "question_text": "Case: ... Question: ...", "model_answer": "...", "explanation": "..."}},
+  {{"type": "scenario", "question_text": "Scenario: ... What should be done?", "model_answer": "...", "explanation": "..."}},
+  {{"type": "application", "question_text": "A practical problem to solve ...", "model_answer": "step-by-step solution", "explanation": "..."}},
   {{"type": "coding", "question_text": "Write a function that ...", "model_answer": "pseudocode/key points", "explanation": "..."}},
-  {{"type": "interview", "question_text": "...", "model_answer": "...", "explanation": "..."}}
+  {{"type": "interview", "question_text": "...", "model_answer": "...", "explanation": "..."}},
+  {{"type": "conceptual", "question_text": "Why/How/Explain the concept of ...", "model_answer": "...", "explanation": "..."}}
 ]}}
 
 Rules:
-- mcq/truefalse MUST have "options" (4 or 2) and 0-based "correct_answer".
-- Other types MUST have "model_answer" (what a good answer contains).
+- mcq/truefalse/assertion_reason MUST have "options" and 0-based
+  "correct_answer" (assertion_reason always uses the 4 standard A/R
+  options shown above).
+- All other types MUST have "model_answer" describing what a good answer
+  contains (key points, not necessarily full prose).
 - Every question needs a short "explanation".
+- Pick question types that genuinely fit THIS topic - e.g. coding for CS,
+  derivations for math, chronology for history. Do not force every type.
 - Vary difficulty; ground questions in the reference material when given.
 - Return ONLY the JSON object."""
 
@@ -636,6 +813,7 @@ async def generate_assessment(
     context_text: str = "",
     performance_hint: str = "",
     allowed_types: Optional[List[str]] = None,
+    subject: str = "",
 ) -> Tuple[List[dict], Dict[str, Any]]:
     """
     Generate a mixed-format assessment grounded in RAG context and the
@@ -655,6 +833,7 @@ async def generate_assessment(
         perf_block = f"\nStudent performance context: {performance_hint}\n"
 
     prompt = ASSESSMENT_PROMPT.format(
+        subject=subject or "General",
         topic=topic,
         context_block=context_block,
         difficulty=difficulty,
@@ -704,7 +883,7 @@ def _validate_assessment(raw: Any, allowed: List[str]) -> List[dict]:
             "estimated_time": int(q.get("estimated_time", 45) or 45),
         }
 
-        if qtype in ("mcq", "truefalse"):
+        if qtype in AUTO_GRADED_TYPES:
             options = q.get("options")
             if not isinstance(options, list) or len(options) < 2:
                 continue
@@ -815,3 +994,103 @@ async def chat_completion(
         _state["last_error"] = meta["error"]
         _state["last_ok"] = False
         return "", meta
+
+
+
+
+# ============================================================
+# AI grading for subjective / long-answer questions
+# ============================================================
+
+GRADING_PROMPT = """You are a fair, rigorous examiner grading student answers.
+
+Topic: {topic}
+{perf_block}
+For EACH question below, grade the student's answer against the model
+answer using this rubric:
+- conceptual_correctness (0-4)
+- completeness (0-3)
+- reasoning_clarity (0-3)
+Total 0-10. Convert to a percentage: score_pct = total/10*100.
+
+Be generous for partially-correct answers; deduct for factual errors,
+missing key points, or irrelevant padding. If the student left it blank,
+score 0.
+
+QUESTIONS AND ANSWERS (JSON):
+{items_json}
+
+Return ONLY a JSON object:
+{{"grades": [
+  {{"index": 0, "score": 7.5, "feedback": "one-two sentence explanation of marks awarded/deducted", "missing": "key points missed (or empty)"}}
+]}}
+Return grades for EVERY index provided, in order."""
+
+
+async def grade_answers(
+    topic: str,
+    questions: List[dict],
+    answers: List[dict],
+    performance_hint: str = "",
+) -> Tuple[Dict[int, dict], Dict[str, Any]]:
+    """
+    AI-rubric grading for non-auto-graded question types.
+    `answers` items: {"index": int, "text": str}
+    Returns ({index: {score, feedback, missing}}, meta).
+    """
+    meta = {"model": _state["model"], "error": None}
+    items = []
+    for a in answers:
+        i = int(a.get("index", -1))
+        if i < 0 or i >= len(questions):
+            continue
+        q = questions[i]
+        items.append({
+            "index": len(items),
+            "question": q.get("question_text", "")[:800],
+            "type": q.get("type", ""),
+            "model_answer": str(q.get("model_answer", ""))[:1200],
+            "student_answer": str(a.get("text", ""))[:3000],
+        })
+
+    if not items:
+        return {}, meta
+
+    perf_block = f"Student context: {performance_hint}\n" if performance_hint else ""
+    prompt = GRADING_PROMPT.format(
+        topic=topic,
+        perf_block=perf_block,
+        items_json=json.dumps(items, ensure_ascii=False)[:55000],
+    )
+
+    try:
+        raw = await _grok_request(prompt)
+        parsed = extract_json(raw)
+        grades_raw = parsed.get("grades", []) if isinstance(parsed, dict) else []
+        out: Dict[int, dict] = {}
+        for g in grades_raw:
+            if not isinstance(g, dict):
+                continue
+            try:
+                pos = int(g.get("index"))
+            except (TypeError, ValueError):
+                continue
+            if 0 <= pos < len(items):
+                try:
+                    score = float(g.get("score", 0))
+                except (TypeError, ValueError):
+                    score = 0.0
+                out[pos] = {
+                    "score": round(max(0.0, min(100.0, score)), 1),
+                    "feedback": str(g.get("feedback", ""))[:600],
+                    "missing": str(g.get("missing", ""))[:400],
+                }
+        for pos in range(len(items)):
+            out.setdefault(pos, {"score": 0.0, "feedback": "", "missing": ""})
+        return out, meta
+    except Exception as e:
+        meta["error"] = f"{type(e).__name__}: {e}"
+        _state["last_error"] = meta["error"]
+        _state["last_ok"] = False
+        logger.error("AI grading failed: %s", meta["error"])
+        return {}, meta

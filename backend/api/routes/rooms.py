@@ -16,7 +16,7 @@ import io
 import logging
 import re
 from datetime import datetime, timedelta
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from fastapi import (
     APIRouter,
@@ -38,6 +38,8 @@ from models.models import (
     TopicRoom,
     LearningResource,
     LearningContent,
+    NoteVersion,
+    AssessmentAttempt,
     RLEvent,
     TopicMastery,
     QuizAttempt,
@@ -157,12 +159,44 @@ def _mastery_for_topic(db: Session, user_id: int, topic_name: str) -> Optional[T
     )
 
 
+def _topic_subject(db: Session, topic: TopicRoom) -> str:
+    room = db.query(StudyRoom).filter(StudyRoom.id == topic.study_room_id).first()
+    if room and room.subject:
+        return room.subject
+    return room.name if room else ""
+
+
+def _notes_context(db: Session, topic: TopicRoom, max_chars: int = 14000) -> str:
+    """
+    Grounding text for generation: prefer the LAST SAVED note version
+    (stable reference), then uploaded resources via RAG.
+    """
+    saved = (
+        db.query(NoteVersion)
+        .filter(NoteVersion.topic_room_id == topic.id)
+        .order_by(NoteVersion.version.desc())
+        .first()
+    )
+    parts = []
+    if saved and saved.sections:
+        for sec in saved.sections:
+            head = sec.get("title") or sec.get("section") or "section"
+            parts.append(f"[{head}]\n{sec.get('body', '')}")
+    rag_text = rag.corpus_text(db, topic.id, max_chars=max_chars)
+    # avoid duplicating note text already included
+    base = "\n\n".join(parts)
+    if rag_text and rag_text not in base:
+        base = (base + "\n\n" + rag_text) if base else rag_text
+    return base[:max_chars]
+
+
 # =============================================================================
 # SCHEMAS
 # =============================================================================
 
 class RoomCreate(BaseModel):
-    name: str
+    subject: str                     # must be one of the user's focus subjects
+    name: Optional[str] = None       # defaults to the subject name
     description: Optional[str] = None
 
 
@@ -191,9 +225,15 @@ class AssessmentAnswer(BaseModel):
     time_taken: Optional[float] = None
 
 
+class ModifyNotesIn(BaseModel):
+    instruction: str
+
+
 class AssessmentSubmit(BaseModel):
     questions: List[dict]                  # echo back generated questions
     answers: List[AssessmentAnswer]
+    client_token: Optional[str] = None     # idempotency key (frontend-generated)
+    test_started_at: Optional[str] = None
 
 
 # =============================================================================
@@ -206,18 +246,58 @@ def create_room(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    name = body.name.strip()
-    if not name:
-        raise HTTPException(400, "Room name is required")
+    """
+    Create a study room for one of the user's OWN focus subjects.
+    Enforced server-side: the subject must appear in user.focus_subjects,
+    and a user cannot have two rooms for the same subject.
+    """
+    subject = (body.subject or "").strip()
+    if not subject:
+        raise HTTPException(400, "Select a subject for this study room")
+
+    subjects = [str(x).strip() for x in (user.focus_subjects or [])]
+    if subject not in subjects:
+        raise HTTPException(
+            403,
+            "You can only create study rooms for subjects you've added "
+            "to your profile. Add it under Profile → Subjects first.",
+        )
+
+    existing = (
+        db.query(StudyRoom)
+        .filter(StudyRoom.user_id == user.id, StudyRoom.subject == subject)
+        .first()
+    )
+    if existing:
+        raise HTTPException(
+            409,
+            f"You already have a study room for '{subject}'. "
+            f"Open it instead of creating a duplicate.",
+        )
+
+    name = (body.name or "").strip() or subject
     if len(name) > 150:
         raise HTTPException(400, "Room name too long (max 150 chars)")
 
-    room = StudyRoom(user_id=user.id, name=name, description=body.description)
+    room = StudyRoom(
+        user_id=user.id,
+        name=name,
+        subject=subject,
+        description=body.description,
+    )
     db.add(room)
     db.commit()
     db.refresh(room)
     cache_invalidate_user(user.id)
-    return {"id": room.id, "name": room.name, "description": room.description}
+    _log_event(db, user.id, "room_created", None,
+               {"room_id": room.id, "subject": subject})
+    db.commit()
+    return {
+        "id": room.id,
+        "name": room.name,
+        "subject": room.subject,
+        "description": room.description,
+    }
 
 
 @router.get("/rooms")
@@ -256,6 +336,7 @@ def list_rooms(
         out.append({
             "id": r.id,
             "name": r.name,
+            "subject": r.subject,
             "description": r.description,
             "topic_count": topic_count,
             "room_mastery": round(sum(scores) / len(scores), 1) if scores else 0.0,
@@ -297,6 +378,9 @@ def get_room(
             "description": t.description,
             "learning_goal": t.learning_goal,
             "status": t.status,
+            "notes_saved": bool(t.notes_saved),
+            "notes_version": int(t.notes_version or 0),
+            "draft_modified": bool(t.draft_modified),
             "mastery_score": float(m.mastery_score) if m else 0.0,
             "accuracy": float(m.accuracy) if m else 0.0,
             "attempts": int(m.attempts) if m else 0,
@@ -309,6 +393,7 @@ def get_room(
     return {
         "id": room.id,
         "name": room.name,
+        "subject": room.subject,
         "description": room.description,
         "topics": topic_out,
     }
@@ -354,6 +439,9 @@ def create_topic(
     db.commit()
     db.refresh(topic)
     cache_invalidate_user(user.id)
+    _log_event(db, user.id, "topic_created", topic,
+               {"room_id": room.id, "room_subject": room.subject})
+    db.commit()
     return {
         "id": topic.id,
         "name": topic.name,
@@ -416,6 +504,81 @@ async def upload_resource(
     }
 
 
+@router.post("/topics/{topic_id}/resources/batch")
+async def upload_resources_batch(
+    topic_id: int,
+    files: List[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    _rl=Depends(rate_limit(30, 60, prefix="upload")),
+):
+    """
+    Upload MULTIPLE study materials at once (up to 10 per call).
+    Each file is validated + text-extracted independently; per-file
+    failures are reported without discarding the successful ones.
+    """
+    topic = _topic_or_404(topic_id, user.id, db)
+
+    if not files:
+        raise HTTPException(400, "No files provided")
+    if len(files) > 10:
+        raise HTTPException(400, "Maximum 10 files per upload batch")
+
+    results = []
+    any_ok = False
+    for f in files:
+        filename = f.filename or "upload"
+        ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+        try:
+            if ext not in ALLOWED_EXT:
+                raise ValueError(f"unsupported type '{ext}'")
+            data = await f.read()
+            if len(data) > MAX_UPLOAD_BYTES:
+                raise ValueError("file too large (max 15 MB)")
+            if not data:
+                raise ValueError("empty file")
+            text = _extract_text(filename, data)
+            if not text.strip():
+                raise ValueError("no readable text (scanned images unsupported)")
+
+            res = LearningResource(
+                topic_room_id=topic.id,
+                filename=filename[:300],
+                file_type=ext.lstrip("."),
+                extracted_text=text,
+                char_count=len(text),
+            )
+            db.add(res)
+            results.append({
+                "filename": filename, "status": "indexed",
+                "chars": len(text), "id": None,
+            })
+            any_ok = True
+        except Exception as e:
+            results.append({
+                "filename": filename, "status": "failed",
+                "error": str(e)[:200],
+            })
+
+    if not any_ok:
+        db.rollback()
+        raise HTTPException(
+            400,
+            "All files failed processing: "
+            + "; ".join(r.get("error", "?") for r in results),
+        )
+
+    rag.invalidate_index(topic.id)
+    _log_event(db, user.id, "resource_uploaded", topic,
+               {"batch": True, "files": [r["filename"] for r in results
+                                          if r["status"] == "indexed"]})
+    db.commit()
+
+    # fill ids post-commit
+    db.expire_all()
+    return {"results": results, "indexed": sum(1 for r in results if r["status"] == "indexed")}
+
+
 @router.delete("/topics/{topic_id}/resources/{resource_id}")
 def delete_resource(
     topic_id: int,
@@ -456,7 +619,7 @@ def generate_notes(
     topic = _topic_or_404(topic_id, user.id, db)
 
     # corpus: uploaded resources + any existing notes
-    context = rag.corpus_text(db, topic.id, max_chars=14000)
+    context = _notes_context(db, topic)
 
     has_context = bool(context.strip())
     if not has_context and not topic.description:
@@ -472,10 +635,14 @@ def generate_notes(
     topic.status = "processing"
     db.commit()
 
+    room = db.query(StudyRoom).filter(StudyRoom.id == topic.study_room_id).first()
+    subject = (room.subject if room and room.subject else room.name) if room else ""
+
     notes, meta = _run_async(grok.generate_study_notes(
         topic=topic.name,
         goal=topic.learning_goal or topic.description,
         context_text=context,
+        subject=subject,
     ))
 
     if not notes:
@@ -493,17 +660,26 @@ def generate_notes(
     ).delete()
 
     titles = {
-        "concept": "Concept Explanation",
+        "introduction": "Introduction",
+        "concept": "Core Concepts",
+        "definitions": "Important Definitions",
+        "subtopics": "Subtopics",
+        "detailed": "Detailed Explanation",
+        "examples": "Examples",
+        "formulas": "Key Formulas",
+        "comparison": "Comparison Tables",
+        "advantages": "Advantages, Disadvantages & Applications",
+        "misconceptions": "Common Misconceptions",
+        "exam_points": "Important Examination Points",
+        "interview": "Interview & Exam Questions",
+        "summary": "Summary",
+        "key_takeaways": "Key Takeaways & Revision Points",
+        # legacy section keys (notes generated before the upgrade)
         "intermediate": "Intermediate Understanding",
         "advanced": "Advanced Concepts",
-        "definitions": "Important Definitions",
-        "formulas": "Key Formulas",
         "cheatsheet": "Cheat Sheet",
         "mindmap": "Mind Map",
-        "examples": "Real-Life Examples",
         "mistakes": "Common Mistakes",
-        "interview": "Interview Questions",
-        "summary": "Summary Notes",
     }
     for section, body in notes.items():
         db.add(LearningContent(
@@ -514,6 +690,7 @@ def generate_notes(
         ))
 
     topic.status = "ready"
+    topic.draft_modified = True   # draft differs from last saved version
     db.commit()
     rag.invalidate_index(topic.id)
 
@@ -541,6 +718,210 @@ def _run_async(coro):
         with concurrent.futures.ThreadPoolExecutor() as pool:
             return pool.submit(asyncio.run, coro).result()
     return asyncio.run(coro)
+
+
+# =============================================================================
+# NOTES: modify / save / versions
+# =============================================================================
+
+def _sections_dict(db: Session, topic_id: int) -> Dict[str, str]:
+    rows = (
+        db.query(LearningContent)
+        .filter(LearningContent.topic_room_id == topic_id)
+        .all()
+    )
+    return {r.section: r.body for r in rows}
+
+
+@router.post("/topics/{topic_id}/notes/modify")
+def modify_notes(
+    topic_id: int,
+    body: ModifyNotesIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    _rl=Depends(rate_limit(10, 60, prefix="notemod")),
+):
+    """
+    Natural-language edit of the current DRAFT notes.
+    Only affected sections change; everything else is preserved.
+    The draft is NOT saved until the user clicks Save Notes.
+    """
+    topic = _topic_or_404(topic_id, user.id, db)
+    instruction = (body.instruction or "").strip()
+    if not instruction:
+        raise HTTPException(400, "Instruction is required")
+    if len(instruction) > 2000:
+        raise HTTPException(400, "Instruction too long (max 2000 chars)")
+
+    sections = _sections_dict(db, topic.id)
+    if not sections:
+        raise HTTPException(400, "Generate notes first before modifying them")
+
+    subject = _topic_subject(db, topic)
+    updated, meta = _run_async(grok.modify_study_notes(
+        subject=subject, topic=topic.name,
+        instruction=instruction, sections=sections,
+    ))
+
+    if meta.get("error"):
+        raise HTTPException(502, f"AI modification failed: {meta['error']}")
+
+    titles = {
+        "introduction": "Introduction", "concept": "Core Concepts",
+        "definitions": "Important Definitions", "subtopics": "Subtopics",
+        "detailed": "Detailed Explanation", "examples": "Examples",
+        "formulas": "Key Formulas", "comparison": "Comparison Tables",
+        "advantages": "Advantages, Disadvantages & Applications",
+        "misconceptions": "Common Misconceptions",
+        "exam_points": "Important Examination Points",
+        "interview": "Interview & Exam Questions", "summary": "Summary",
+        "key_takeaways": "Key Takeaways & Revision Points",
+    }
+
+    existing = {r.section: r for r in db.query(LearningContent).filter(
+        LearningContent.topic_room_id == topic.id).all()}
+
+    for sec, text in updated.items():
+        if sec in existing:
+            existing[sec].body = text
+        else:
+            db.add(LearningContent(
+                topic_room_id=topic.id, section=sec,
+                title=titles.get(sec, sec.replace("_", " ").title()),
+                body=text,
+            ))
+
+    topic.draft_modified = True
+    db.commit()
+    rag.invalidate_index(topic.id)
+
+    _log_event(db, user.id, "notes_modified", topic,
+               {"instruction": instruction[:200],
+                "sections_changed": sum(1 for k in updated if updated[k] != sections.get(k))})
+    db.commit()
+
+    return {
+        "status": "draft_updated",
+        "sections": len(updated),
+        "notes_saved": bool(topic.notes_saved),
+        "draft_modified": True,
+        "model": meta.get("model"),
+        "message": "Notes updated in draft. Click 'Save Notes' to keep them.",
+    }
+
+
+@router.post("/topics/{topic_id}/notes/save")
+def save_notes(
+    topic_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """
+    Persist the current draft as an immutable saved version.
+    Saved notes survive logout/login and feed Test Yourself + Tutor.
+    """
+    topic = _topic_or_404(topic_id, user.id, db)
+
+    rows = (
+        db.query(LearningContent)
+        .filter(LearningContent.topic_room_id == topic.id)
+        .order_by(LearningContent.id)
+        .all()
+    )
+    if not rows:
+        raise HTTPException(400, "No notes to save - generate them first")
+
+    sections = [
+        {"section": r.section, "title": r.title, "body": r.body}
+        for r in rows
+    ]
+
+    new_version = int(topic.notes_version or 0) + 1
+    version = NoteVersion(
+        topic_room_id=topic.id,
+        user_id=user.id,
+        version=new_version,
+        sections=sections,
+    )
+    db.add(version)
+
+    topic.notes_saved = True
+    topic.notes_saved_at = datetime.utcnow()
+    topic.notes_version = new_version
+    topic.draft_modified = False
+    db.commit()
+
+    _log_event(db, user.id, "notes_saved", topic,
+               {"version": new_version, "sections": len(sections)})
+    db.commit()
+
+    return {
+        "status": "saved",
+        "version": new_version,
+        "sections": len(sections),
+        "message": "Your study notes have been saved successfully!",
+    }
+
+
+@router.get("/topics/{topic_id}/notes/versions")
+def list_note_versions(
+    topic_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    topic = _topic_or_404(topic_id, user.id, db)
+    versions = (
+        db.query(NoteVersion)
+        .filter(NoteVersion.topic_room_id == topic.id)
+        .order_by(NoteVersion.version.desc())
+        .all()
+    )
+    return {
+        "versions": [
+            {
+                "version": v.version,
+                "sections": len(v.sections or []),
+                "instruction": v.instruction,
+                "created_at": v.created_at.isoformat() if v.created_at else None,
+            }
+            for v in versions
+        ],
+        "current_version": int(topic.notes_version or 0),
+    }
+
+
+@router.post("/topics/{topic_id}/notes/restore/{version}")
+def restore_note_version(
+    topic_id: int,
+    version: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Load an old saved version back into the DRAFT for editing."""
+    topic = _topic_or_404(topic_id, user.id, db)
+    snap = (
+        db.query(NoteVersion)
+        .filter(NoteVersion.topic_room_id == topic.id,
+                NoteVersion.version == version)
+        .first()
+    )
+    if not snap:
+        raise HTTPException(404, "Version not found")
+
+    db.query(LearningContent).filter(
+        LearningContent.topic_room_id == topic.id
+    ).delete()
+    for sec in snap.sections or []:
+        db.add(LearningContent(
+            topic_room_id=topic.id,
+            section=sec.get("section", "custom"),
+            title=sec.get("title"),
+            body=sec.get("body", ""),
+        ))
+    topic.draft_modified = True
+    db.commit()
+    rag.invalidate_index(topic.id)
+    return {"status": "restored_to_draft", "version": version}
 
 
 # =============================================================================
@@ -601,6 +982,11 @@ def get_topic(
         "learning_goal": topic.learning_goal,
         "status": topic.status,
         "study_room_id": topic.study_room_id,
+        "subject": _topic_subject(db, topic),
+        "notes_saved": bool(topic.notes_saved),
+        "notes_saved_at": topic.notes_saved_at.isoformat() if topic.notes_saved_at else None,
+        "notes_version": int(topic.notes_version or 0),
+        "draft_modified": bool(topic.draft_modified),
         "resources": [
             {
                 "id": r.id,
@@ -669,8 +1055,18 @@ def create_assessment(
     user: User = Depends(get_current_user),
     _rl=Depends(rate_limit(6, 60, prefix="assess")),
 ):
-    """Generate a mixed-format assessment grounded in the topic's RAG corpus."""
+    """
+    Generate a mixed-format assessment. Requires SAVED study notes -
+    tests are grounded in the saved version + uploaded documents.
+    """
     topic = _topic_or_404(topic_id, user.id, db)
+
+    if not topic.notes_saved:
+        raise HTTPException(
+            400,
+            "Save your study notes first - 'Test Yourself' unlocks after "
+            "you click 'Save Notes' on the Study Notes tab.",
+        )
 
     count = max(3, min(int(body.count or 10), 20))
     difficulty = (body.difficulty or "adaptive").lower()
@@ -682,8 +1078,9 @@ def create_assessment(
     if not types:
         raise HTTPException(400, f"Invalid types. Allowed: {sorted(VALID_ASSESSMENT_TYPES)}")
 
-    context = rag.corpus_text(db, topic.id, max_chars=12000)
+    context = _notes_context(db, topic, max_chars=12000)
     hint = _performance_hint(db, user, topic)
+    subject = _topic_subject(db, topic)
 
     questions, meta = _run_async(grok.generate_assessment(
         topic=topic.name,
@@ -692,6 +1089,7 @@ def create_assessment(
         context_text=context,
         performance_hint=hint,
         allowed_types=types,
+        subject=subject,
     ))
 
     if not questions:
@@ -700,7 +1098,7 @@ def create_assessment(
             f"Assessment generation failed: {meta.get('error') or 'unknown error'}",
         )
 
-    _log_event(db, user.id, "assessment_generated", topic,
+    _log_event(db, user.id, "test_started", topic,
                {"count": len(questions), "difficulty": difficulty,
                 "types": sorted({q['type'] for q in questions})})
     db.commit()
@@ -722,57 +1120,167 @@ def submit_assessment(
     user: User = Depends(get_current_user),
 ):
     """
-    Grade an assessment. mcq/truefalse auto-graded; other types self-graded
-    (marked correct only if the user flags them — we store model answers for
-    review). Updates TopicMastery + RL memory.
+    Grade a "Test Yourself" attempt.
+
+    - mcq / truefalse / assertion_reason: deterministic auto-grading.
+    - all other types: AI rubric grading (conceptual correctness,
+      completeness, reasoning) - scores are estimates, shown as such.
+
+    The attempt is stored once (idempotent via client_token), mastery is
+    updated exactly once, and an RL event feeds the learner memory.
     """
     topic = _topic_or_404(topic_id, user.id, db)
 
+    # ---- idempotency: same client_token returns the stored attempt ----
+    if body.client_token:
+        existing = (
+            db.query(AssessmentAttempt)
+            .filter(AssessmentAttempt.client_token == body.client_token,
+                    AssessmentAttempt.user_id == user.id)
+            .first()
+        )
+        if existing:
+            return {
+                "attempt_id": existing.id,
+                "duplicate": True,
+                "topic_id": topic.id,
+                "topic": topic.name,
+                "accuracy": existing.accuracy,
+                "ai_score": existing.ai_score,
+                "results": existing.results,
+                "mastery": _mastery_snapshot(db, user.id, topic.name),
+            }
+
     questions = body.questions or []
-    answers = {a.question_index: a for a in body.answers}
     if not questions:
         raise HTTPException(400, "No questions to grade")
+    if len(questions) > 30:
+        raise HTTPException(400, "Too many questions in one attempt")
+
+    answers = {a.question_index: a for a in body.answers}
+    auto_types = {"mcq", "truefalse", "assertion_reason"}
 
     results = []
-    correct = 0
-    gradable = 0
+    auto_correct = 0
+    auto_total = 0
+    ai_items = []          # for batch AI grading
     total_time = 0.0
+    type_stats = {}        # type -> {total, score, graded}
 
     for i, q in enumerate(questions):
         ans = answers.get(i)
         qtype = q.get("type", "mcq")
+        st = type_stats.setdefault(qtype, {"total": 0, "score": 0.0, "graded": 0})
+        st["total"] += 1
 
-        if qtype in ("mcq", "truefalse"):
-            gradable += 1
-            right = (
-                ans is not None
-                and ans.selected is not None
-                and int(ans.selected) == int(q.get("correct_answer", -1))
-            )
-            if right:
-                correct += 1
-            results.append({
-                "index": i, "type": qtype,
-                "correct": right,
-                "auto_graded": True,
-            })
-        else:
-            # self-graded: we surface the model answer; user reviews after
-            results.append({
-                "index": i, "type": qtype,
-                "correct": None,
-                "auto_graded": False,
-                "model_answer": q.get("model_answer", ""),
-                "explanation": q.get("explanation", ""),
-                "user_answer": (ans.text_answer if ans else "") or "",
-            })
-
+        user_text = (ans.text_answer if ans else "") or ""
+        user_sel = ans.selected if ans else None
         if ans and ans.time_taken:
             total_time += float(ans.time_taken)
 
-    accuracy = round(100.0 * correct / gradable, 1) if gradable else None
+        if qtype in auto_types:
+            auto_total += 1
+            right = (
+                user_sel is not None
+                and int(user_sel) == int(q.get("correct_answer", -1))
+            )
+            if right:
+                auto_correct += 1
+                st["score"] += 100.0
+            st["graded"] += 1
+            correct_opt = None
+            user_opt = None
+            opts = q.get("options") or []
+            try:
+                ci = int(q.get("correct_answer", -1))
+                if 0 <= ci < len(opts):
+                    correct_opt = opts[ci]
+                if user_sel is not None:
+                    ui = int(user_sel)
+                    if 0 <= ui < len(opts):
+                        user_opt = opts[ui]
+            except (TypeError, ValueError):
+                pass
+            results.append({
+                "index": i, "type": qtype,
+                "correct": right, "auto_graded": True,
+                "user_answer": user_opt if user_opt is not None else user_sel,
+                "correct_answer": correct_opt,
+                "explanation": q.get("explanation", ""),
+            })
+        else:
+            ai_items.append({
+                "index": i, "question": q, "user_text": user_text,
+                "type_stats": st,
+            })
+            results.append({
+                "index": i, "type": qtype,
+                "correct": None, "auto_graded": False,
+                "user_answer": user_text,
+                "model_answer": q.get("model_answer", ""),
+                "explanation": q.get("explanation", ""),
+                "score": None, "feedback": "", "missing": "",
+            })
 
-    # ---- mastery update (same TopicMastery pipeline as quizzes) ----
+    # ---- AI grading pass (one batched call) ----
+    graded_count = 0
+    ai_meta_error = None
+    if ai_items:
+        hint = _performance_hint(db, user, topic)
+        synth_questions = [it["question"] for it in ai_items]
+        grades, gmeta = _run_async(grok.grade_answers(
+            topic=topic.name,
+            questions=synth_questions,
+            answers=[{"index": k, "text": it["user_text"]}
+                     for k, it in enumerate(ai_items)],
+            performance_hint=hint,
+        ))
+        ai_meta_error = gmeta.get("error")
+
+        for k, it in enumerate(ai_items):
+            g = grades.get(k)
+            res = results[it["index"]]
+            if g:
+                res["score"] = g["score"]
+                res["feedback"] = g["feedback"]
+                res["missing"] = g["missing"]
+                it["type_stats"]["score"] += g["score"]
+                it["type_stats"]["graded"] += 1
+                graded_count += 1
+            else:
+                res["feedback"] = (
+                    "AI grading unavailable - self-review against the "
+                    "model answer."
+                )
+
+    # ---- scores ----
+    accuracy = round(100.0 * auto_correct / auto_total, 1) if auto_total else None
+    score_sum = auto_correct * 100.0
+    score_n = auto_total
+    for it in ai_items:
+        g = results[it["index"]]
+        if g.get("score") is not None:
+            score_sum += g["score"]
+            score_n += 1
+    blended = round(score_sum / score_n, 1) if score_n else None
+
+    # per-type performance -> recommendations
+    type_perf = {
+        t: {
+            "avg": round(st["score"] / st["graded"], 1) if st["graded"] else None,
+            "count": st["total"],
+        }
+        for t, st in type_stats.items()
+    }
+    weakest = sorted(
+        ((t, v["avg"]) for t, v in type_perf.items() if v["avg"] is not None),
+        key=lambda x: x[1],
+    )[:2]
+    recommendations = [
+        f"Revise '{t}' questions - avg {a:.0f}%" for t, a in weakest if a < 60
+    ] or ["Solid performance - try the Hard difficulty next time."]
+
+    # ---- mastery update (once per attempt) ----
     mastery = _mastery_for_topic(db, user.id, topic.name)
     if mastery is None:
         mastery = TopicMastery(
@@ -784,20 +1292,24 @@ def submit_assessment(
         db.add(mastery)
         db.flush()
 
-    if gradable:
-        mastery.attempts = (mastery.attempts or 0) + gradable
-        mastery.correct = (mastery.correct or 0) + correct
-        # EMA-style accuracy + mastery nudges
-        new_acc = 100.0 * correct / gradable
+    perf_value = blended if blended is not None else accuracy
+    strong_count = auto_correct + sum(
+        1 for it in ai_items
+        if results[it["index"]].get("score") is not None
+        and results[it["index"]]["score"] >= 70
+    )
+    if perf_value is not None and score_n:
+        mastery.attempts = (mastery.attempts or 0) + score_n
+        mastery.correct = (mastery.correct or 0) + strong_count
+        new_acc = perf_value
         mastery.accuracy = round(
             0.6 * float(mastery.accuracy or 0) + 0.4 * new_acc, 1
         )
-        delta = (new_acc - 50.0) / 100.0   # -0.5 .. +0.5
+        delta = (new_acc - 50.0) / 100.0
         mastery.mastery_score = round(
             max(0.0, min(100.0,
                 float(mastery.mastery_score or 0) + delta * 12.0)), 1
         )
-        # forgetting-pattern signal: low score after prior mastery -> decay
         if float(mastery.mastery_score or 0) > 70 and new_acc < 50:
             mastery.retention_score = round(
                 max(0.0, float(mastery.retention_score or 100) - 8), 1
@@ -807,36 +1319,135 @@ def submit_assessment(
                 min(100.0, float(mastery.retention_score or 100) + 1.5), 1
             )
 
-    # ---- RL event ----
+    # ---- persist attempt ----
+    attempt = AssessmentAttempt(
+        user_id=user.id,
+        topic_room_id=topic.id,
+        client_token=body.client_token,
+        questions=questions,
+        answers=[a.model_dump() for a in body.answers],
+        results=results,
+        gradable=score_n,
+        correct=strong_count,
+        accuracy=accuracy,
+        ai_score=blended,
+        total_time=round(total_time, 1),
+    )
+    db.add(attempt)
+    db.flush()
+
+    # ---- RL events ----
     _log_event(
-        db, user.id, "assessment_attempt", topic,
+        db, user.id, "test_completed", topic,
         {
-            "gradable": gradable,
-            "correct": correct,
+            "attempt_id": attempt.id,
+            "gradable": score_n,
             "accuracy": accuracy,
+            "ai_score": blended,
+            "correct": strong_count,
             "total_questions": len(questions),
             "time_taken": round(total_time, 1),
             "types": sorted({q.get("type") for q in questions}),
+            "type_performance": type_perf,
+            "ai_grading": "ok" if graded_count or not ai_items else "unavailable",
         },
-        reward_hint=(accuracy or 0) / 100.0,
+        reward_hint=(blended or accuracy or 0) / 100.0,
     )
 
     db.commit()
     cache_invalidate_user(user.id)
 
     return {
+        "attempt_id": attempt.id,
         "topic_id": topic.id,
         "topic": topic.name,
-        "gradable": gradable,
-        "correct": correct,
+        "gradable": score_n,
+        "correct": strong_count,
         "accuracy": accuracy,
+        "ai_score": blended,
+        "ai_grading_error": ai_meta_error,
         "total_time": round(total_time, 1),
+        "type_performance": type_perf,
+        "recommendations": recommendations,
         "results": results,
-        "mastery": {
-            "score": float(mastery.mastery_score),
-            "accuracy": float(mastery.accuracy),
-            "attempts": int(mastery.attempts),
-        },
+        "mastery": _mastery_snapshot(db, user.id, topic.name),
+    }
+
+
+def _mastery_snapshot(db: Session, user_id: int, topic_name: str) -> dict:
+    m = _mastery_for_topic(db, user_id, topic_name)
+    if not m:
+        return {"score": 0.0, "accuracy": 0.0, "attempts": 0}
+    return {
+        "score": float(m.mastery_score or 0),
+        "accuracy": float(m.accuracy or 0),
+        "attempts": int(m.attempts or 0),
+        "retention": float(m.retention_score or 100),
+    }
+
+
+@router.get("/topics/{topic_id}/attempts")
+def list_attempts(
+    topic_id: int,
+    limit: int = 20,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Past Test Yourself attempts for this topic (results history)."""
+    topic = _topic_or_404(topic_id, user.id, db)
+    rows = (
+        db.query(AssessmentAttempt)
+        .filter(AssessmentAttempt.topic_room_id == topic.id,
+                AssessmentAttempt.user_id == user.id)
+        .order_by(AssessmentAttempt.created_at.desc())
+        .limit(min(limit, 50))
+        .all()
+    )
+    return {
+        "attempts": [
+            {
+                "id": a.id,
+                "accuracy": a.accuracy,
+                "ai_score": a.ai_score,
+                "correct": a.correct,
+                "gradable": a.gradable,
+                "total_questions": len(a.questions or []),
+                "total_time": a.total_time,
+                "created_at": a.created_at.isoformat() if a.created_at else None,
+            }
+            for a in rows
+        ]
+    }
+
+
+@router.get("/topics/{topic_id}/attempts/{attempt_id}")
+def get_attempt(
+    topic_id: int,
+    attempt_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    topic = _topic_or_404(topic_id, user.id, db)
+    a = (
+        db.query(AssessmentAttempt)
+        .filter(AssessmentAttempt.id == attempt_id,
+                AssessmentAttempt.topic_room_id == topic.id,
+                AssessmentAttempt.user_id == user.id)
+        .first()
+    )
+    if not a:
+        raise HTTPException(404, "Attempt not found")
+    return {
+        "id": a.id,
+        "questions": a.questions,
+        "answers": a.answers,
+        "results": a.results,
+        "accuracy": a.accuracy,
+        "ai_score": a.ai_score,
+        "correct": a.correct,
+        "gradable": a.gradable,
+        "total_time": a.total_time,
+        "created_at": a.created_at.isoformat() if a.created_at else None,
     }
 
 
@@ -935,7 +1546,7 @@ def revision_plan(
         .filter(
             RLEvent.user_id == user.id,
             RLEvent.topic_room_id == topic.id,
-            RLEvent.event_type == "assessment_attempt",
+            RLEvent.event_type == "test_completed",
         )
         .order_by(RLEvent.created_at.desc())
         .first()

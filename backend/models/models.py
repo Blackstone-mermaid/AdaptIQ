@@ -793,6 +793,7 @@ class StudyRoom(Base):
     )
 
     name = Column(String(150), nullable=False)
+    subject = Column(String(150), nullable=True, index=True)  # user's focus subject
     description = Column(Text, nullable=True)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
@@ -835,6 +836,13 @@ class TopicRoom(Base):
     learning_goal = Column(String(300), nullable=True)  # e.g. "interview prep"
 
     status = Column(String(20), default="created")  # created|processing|ready
+
+    # Saved-notes workflow: LearningContent rows are the working DRAFT.
+    # "Save Notes" snapshots them into note_versions and sets these flags.
+    notes_saved = Column(Boolean, default=False)
+    notes_saved_at = Column(DateTime(timezone=True), nullable=True)
+    draft_modified = Column(Boolean, default=False)   # draft differs from last save
+    notes_version = Column(Integer, default=0)        # increments per save
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -966,5 +974,79 @@ class RLEvent(Base):
     event_type = Column(String(40), nullable=False)
     payload = Column(JSON, default=dict)
     reward_hint = Column(Float, default=0.0)   # small shaping signal
+
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+class NoteVersion(Base):
+    """Immutable snapshot of a topic's study notes each time the user saves."""
+
+    __tablename__ = "note_versions"
+
+    __table_args__ = (
+        Index("ix_noteversions_room", "topic_room_id", "version"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    topic_room_id = Column(
+        Integer,
+        ForeignKey("topic_rooms.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    version = Column(Integer, nullable=False)
+    sections = Column(JSON, nullable=False)   # [{section,title,body}, ...]
+    instruction = Column(Text, nullable=True) # last modify instruction (if any)
+
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class AssessmentAttempt(Base):
+    """
+    One "Test Yourself" attempt: generated questions, raw answers,
+    graded results and score. Stored so results persist across sessions
+    and feed learning progress / RL events exactly once per attempt.
+    """
+
+    __tablename__ = "assessment_attempts"
+
+    __table_args__ = (
+        Index("ix_assessatt_room_created", "topic_room_id", "created_at"),
+        Index("ix_assessatt_user_created", "user_id", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    topic_room_id = Column(
+        Integer,
+        ForeignKey("topic_rooms.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    client_token = Column(String(64), nullable=True, index=True)  # idempotency
+    questions = Column(JSON, nullable=False)
+    answers = Column(JSON, nullable=False)
+    results = Column(JSON, nullable=False)
+
+    gradable = Column(Integer, default=0)
+    correct = Column(Integer, default=0)
+    accuracy = Column(Float, nullable=True)
+    ai_score = Column(Float, nullable=True)      # 0-100 blended incl. subjective
+    total_time = Column(Float, default=0.0)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)

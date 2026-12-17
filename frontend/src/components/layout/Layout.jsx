@@ -21,7 +21,7 @@ export default function Layout() {
           <div style={{width:34,height:34,background:'linear-gradient(135deg,#7F77DD,#534AB7)',borderRadius:10,display:'flex',alignItems:'center',justifyContent:'center'}}>
             <Brain size={18} color="#fff"/>
           </div>
-          <span style={{fontWeight:700,fontSize:'1.05rem',color:'#3C3489'}}>SkillMate</span>
+          <span style={{fontWeight:700,fontSize:'1.05rem',color:'#3C3489'}}>AdaptIQ</span>
         </div>
         <div style={{display:'flex',gap:4}}>
           {NAV.map(({to,icon:Icon,label})=>(

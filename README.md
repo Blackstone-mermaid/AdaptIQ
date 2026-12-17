@@ -1,4 +1,4 @@
-# 🧠 Adaptive AI Learning Companion
+# 🧠 AdaptIQ — AI-Powered Adaptive Learning Platform
 
 > Python 3.11/3.12/3.13 · Windows 32-bit + 64-bit · No numpy · No passlib · No Ollama
 
