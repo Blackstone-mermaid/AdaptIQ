@@ -13,6 +13,7 @@ from schemas.schemas import (
     Token,
     UserOut,
     OnboardingRequest,
+    PreferencesRequest,
 )
 from rl.profile_store import (
     get_or_create_params,
@@ -24,6 +25,7 @@ from utils.auth_utils import (
     create_access_token,
     get_current_user,
 )
+from utils.cache import invalidate_user as cache_invalidate_user
 
 router = APIRouter()
 
@@ -236,6 +238,15 @@ def complete_onboarding(
     current_user.focus_subjects = subjects
     current_user.onboarding_done = True
 
+    if req.learning_goal:
+        current_user.learning_goal = req.learning_goal
+    if req.experience_level:
+        current_user.experience_level = req.experience_level
+    if req.preferred_style:
+        current_user.preferred_style = req.preferred_style
+    if req.daily_minutes:
+        current_user.daily_minutes = req.daily_minutes
+
     _create_mastery_records(
         current_user.id,
         subjects,
@@ -244,6 +255,7 @@ def complete_onboarding(
 
     db.commit()
     db.refresh(current_user)
+    cache_invalidate_user(current_user.id)
 
     return UserOut.model_validate(current_user)
 
@@ -271,7 +283,34 @@ def update_subjects(
 
     db.commit()
     db.refresh(current_user)
+    cache_invalidate_user(current_user.id)
 
+    return UserOut.model_validate(current_user)
+
+
+@router.put("/preferences", response_model=UserOut)
+def update_preferences(
+    req: PreferencesRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Update learning preferences and display settings (font size).
+    All fields optional — only provided fields are changed.
+    """
+    if req.learning_goal is not None:
+        current_user.learning_goal = req.learning_goal
+    if req.experience_level is not None:
+        current_user.experience_level = req.experience_level
+    if req.preferred_style is not None:
+        current_user.preferred_style = req.preferred_style
+    if req.daily_minutes is not None:
+        current_user.daily_minutes = req.daily_minutes
+    if req.font_size is not None:
+        current_user.font_size = req.font_size
+
+    db.commit()
+    db.refresh(current_user)
     return UserOut.model_validate(current_user)
 
 

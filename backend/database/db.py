@@ -208,6 +208,11 @@ COLUMN_MIGRATIONS = [
     ("topic_rooms", "notes_saved_at", "DATETIME"),
     ("topic_rooms", "draft_modified", "BOOLEAN DEFAULT 0"),
     ("topic_rooms", "notes_version", "INTEGER DEFAULT 0"),
+    ("users", "learning_goal", "VARCHAR(100)"),
+    ("users", "experience_level", "VARCHAR(50)"),
+    ("users", "preferred_style", "VARCHAR(50)"),
+    ("users", "daily_minutes", "INTEGER"),
+    ("users", "font_size", "VARCHAR(10)"),
 ]
 
 

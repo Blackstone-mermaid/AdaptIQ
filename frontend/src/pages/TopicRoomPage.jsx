@@ -1,26 +1,44 @@
 import { useState, useEffect, useRef } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
-import { topicsAPI, tutorAPI } from '../services/api'
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
+import { topicsAPI, tutorAPI, roomsAPI } from '../services/api'
 import {
-  ArrowLeft, Upload, FileText, Trash2, CheckCircle, Rocket,
-  MessageCircle, Send, Loader2, ChevronDown, ChevronRight,
+  Upload, FileText, Trash2, CheckCircle, Rocket,
+  MessageCircle, Send, Loader2,
   Brain, Clock, Target, RefreshCw, Award, AlertCircle, BookOpen,
-  Lock, Save, Wand2, Timer, X,
+  Save, Wand2, Timer, X, Flag, Info, BookMarked, Blocks,
+  Microscope, Scale, Sigma, Lightbulb, BarChart3, AlertTriangle,
+  Mic, ClipboardList, Zap, Network, Compass, Sparkles, TrendingUp,
 } from 'lucide-react'
+import { Badge, Button, Card, PageHeader, ProgressRing, PageSkeleton, EmptyState } from '../components/ui'
+import { AiSpark, EmptyLearn, subjectPalette } from '../components/illustrations'
+import MarkdownMath from '../components/MarkdownMath'
 import toast from 'react-hot-toast'
 
-const card = { background:'#fff', borderRadius:16, padding:'1.2rem 1.3rem', boxShadow:'0 2px 16px rgba(83,74,183,0.10)', border:'1px solid rgba(127,119,221,0.09)' }
-const input = { width:'100%', padding:'0.6rem 0.85rem', borderRadius:10, border:'1px solid rgba(127,119,221,0.25)', fontSize:'0.88rem', fontFamily:'Sora,sans-serif', outline:'none', boxSizing:'border-box' }
+const input = {
+  width:'100%', padding:'0.65rem 0.9rem', borderRadius:12,
+  border:'1.5px solid var(--border)', fontSize:'0.88rem',
+  fontFamily:'Inter,sans-serif', outline:'none', boxSizing:'border-box',
+  background:'var(--bg)', color:'var(--text)',
+}
+const sel = {
+  width:'100%', padding:'0.6rem 0.8rem', borderRadius:12,
+  border:'1.5px solid var(--border)', fontSize:'0.85rem',
+  fontFamily:'Inter,sans-serif', background:'var(--bg)', color:'var(--text)',
+}
 
 // NOTE_SECTIONS order defined in backend/ai/grok_engine.py
-const SECTION_ORDER = ['introduction','concept','definitions','subtopics','detailed','comparison','formulas','examples','advantages','misconceptions','exam_points','interview','key_takeaways','cheatsheet','summary',
-  // legacy keys from notes generated before the upgrade
-  'intermediate','advanced','mindmap','mistakes']
+const SECTION_ORDER = [
+  'introduction','concept','definitions','subtopics','detailed','comparison',
+  'formulas','examples','advantages','misconceptions','exam_points','interview',
+  'key_takeaways','cheatsheet','summary',
+  'intermediate','advanced','mindmap','mistakes',
+]
 const SECTION_ICONS = {
-  introduction:'📌', concept:'📘', definitions:'📖', subtopics:'🧩', detailed:'🔬',
-  comparison:'⚖️', formulas:'∑', examples:'💡', advantages:'📊', misconceptions:'⚠️',
-  exam_points:'🎯', interview:'🎤', key_takeaways:'📝', cheatsheet:'⚡', summary:'🏁',
-  intermediate:'🧠', advanced:'🚀', mindmap:'🕸️', mistakes:'⚠️',
+  introduction: Info, concept: BookOpen, definitions: BookMarked, subtopics: Blocks,
+  detailed: Microscope, comparison: Scale, formulas: Sigma, examples: Lightbulb,
+  advantages: BarChart3, misconceptions: AlertTriangle, exam_points: Target,
+  interview: Mic, key_takeaways: ClipboardList, cheatsheet: Zap, summary: Flag,
+  intermediate: Brain, advanced: Rocket, mindmap: Network, mistakes: AlertTriangle,
 }
 const QTYPE_LABEL = {
   mcq:'MCQ', truefalse:'True/False', assertion_reason:'Assertion-Reason',
@@ -30,32 +48,81 @@ const QTYPE_LABEL = {
 }
 const AUTO_TYPES = new Set(['mcq','truefalse','assertion_reason'])
 const MODES = [
-  { key:'doubt', label:'Ask Doubt' }, { key:'explain', label:'Explain' },
-  { key:'hint', label:'Hint' }, { key:'examples', label:'Examples' },
-  { key:'revision', label:'Oral Revision' }, { key:'mock_interview', label:'Mock Interview' },
+  { key:'explain', label:'Explain' },
+  { key:'doubt', label:'Ask Doubt' },
+  { key:'examples', label:'Examples' },
+  { key:'hint', label:'Hint' },
+  { key:'revision', label:'Oral Revision' },
+  { key:'mock_interview', label:'Mock Interview' },
   { key:'next', label:'What Next?' },
 ]
 const ACCEPT = '.pdf,.docx,.pptx,.txt,.md'
 
+function normalizeTab(raw) {
+  if (!raw) return 'notes'
+  if (raw === 'test') return 'quiz'
+  if (raw === 'tutor') return 'explain'
+  if (['overview','notes','explain','quiz','progress'].includes(raw)) return raw
+  return 'notes'
+}
+
 export default function TopicRoomPage() {
   const { topicId } = useParams()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [topic, setTopic] = useState(null)
+  const [roomTopics, setRoomTopics] = useState([])
   const [plan, setPlan] = useState(null)
+  const [attempts, setAttempts] = useState([])
   const [loading, setLoading] = useState(true)
-  const [tab, setTab] = useState('notes')
-  const [openSections, setOpenSections] = useState({})
+  const [tab, setTabState] = useState(() => normalizeTab(searchParams.get('tab')))
+  const [activeSection, setActiveSection] = useState(null)
   const [generatingNotes, setGeneratingNotes] = useState(false)
   const [revised, setRevised] = useState(false)
   const fileRef = useRef(null)
 
+  const setTab = (next) => {
+    setTabState(next)
+    setSearchParams({ tab: next }, { replace: true })
+  }
+
+  useEffect(() => {
+    const t = normalizeTab(searchParams.get('tab'))
+    if (searchParams.get('tab')) setTabState(t)
+  }, [searchParams])
+
   const load = () => {
-    Promise.all([topicsAPI.get(topicId), topicsAPI.revisionPlan(topicId).catch(()=>({data:null}))])
-      .then(([t, p]) => { setTopic(t.data); setPlan(p.data) })
-      .catch(() => { toast.error('Topic not found'); navigate(-1) })
+    Promise.all([
+      topicsAPI.get(topicId),
+      topicsAPI.revisionPlan(topicId).catch(() => ({ data: null })),
+      topicsAPI.attempts(topicId, 10).catch(() => ({ data: { attempts: [] } })),
+    ])
+      .then(([t, p, att]) => {
+        setTopic(t.data)
+        setPlan(p.data)
+        setAttempts(att.data?.attempts || (Array.isArray(att.data) ? att.data : []))
+        if (t.data?.study_room_id) {
+          roomsAPI.get(t.data.study_room_id)
+            .then(r => setRoomTopics(r.data?.topics || []))
+            .catch(() => {})
+        }
+        if (t.data?.content?.length) {
+          const firstSec = [...t.data.content].sort(
+            (a, b) => SECTION_ORDER.indexOf(a.section) - SECTION_ORDER.indexOf(b.section)
+          )[0]
+          if (firstSec) setActiveSection(prev => prev || firstSec.section)
+        }
+        try {
+          localStorage.setItem('adaptIQ:lastContext', JSON.stringify({
+            roomId: t.data.study_room_id, roomName: t.data.room_name || t.data.subject || 'Study room',
+            topicId, topicName: t.data.name, at: Date.now(),
+          }))
+        } catch {}
+      })
+      .catch(() => { toast.error('Topic not found'); navigate('/rooms') })
       .finally(() => setLoading(false))
   }
-  useEffect(load, [topicId])
+  useEffect(() => { setLoading(true); setMsgs([]); load() }, [topicId])
 
   // ---------- notes ----------
   const generateNotes = async () => {
@@ -78,7 +145,14 @@ export default function TopicRoomPage() {
     } catch { toast.error('Failed to log revision') }
   }
 
-  const toggleSection = (s) => setOpenSections(o => ({ ...o, [s]: !o[s] }))
+  const jumpToSection = (sectionKey) => {
+    setTab('notes')
+    setActiveSection(sectionKey)
+    requestAnimationFrame(() => {
+      const el = document.getElementById(`note-sec-${sectionKey}`)
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }
 
   // modify-notes state
   const [modifyOpen, setModifyOpen] = useState(false)
@@ -156,7 +230,6 @@ export default function TopicRoomPage() {
     }
   }
 
-  // countdown timer -> auto submit on expiry
   useEffect(() => {
     if (assess.phase !== 'taking' || !assess.timeLeft) return
     timerRef.current = setInterval(() => {
@@ -199,470 +272,703 @@ export default function TopicRoomPage() {
   const submitAssessmentRef = useRef(submitAssessment)
   submitAssessmentRef.current = submitAssessment
 
-  // ---------- tutor ----------
+  // ---------- tutor / AI explanation ----------
   const [msgs, setMsgs] = useState([])
   const [chatInput, setChatInput] = useState('')
-  const [chatMode, setChatMode] = useState('doubt')
+  const [chatMode, setChatMode] = useState('explain')
   const [sending, setSending] = useState(false)
   const chatEnd = useRef(null)
 
   useEffect(() => {
-    if (tab === 'tutor' && msgs.length === 0) {
+    if (tab === 'explain' && msgs.length === 0) {
       tutorAPI.history(topicId).then(r => setMsgs(r.data.messages || [])).catch(() => {})
     }
-  }, [tab])
+  }, [tab, topicId])
   useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: 'smooth' }) }, [msgs])
 
-  const sendChat = async () => {
-    const text = chatInput.trim()
+  const sendChat = async (presetText, modeOverride) => {
+    const text = (presetText ?? chatInput).trim()
+    const modeToUse = modeOverride || chatMode
     if (!text || sending) return
-    setChatInput('')
+    if (!presetText) setChatInput('')
     setMsgs(m => [...m, { role: 'user', content: text, _local: true }])
     setSending(true)
     try {
-      const r = await tutorAPI.chat(topicId, { message: text, mode: chatMode })
+      const r = await tutorAPI.chat(topicId, { message: text, mode: modeToUse })
       setMsgs(m => [...m, { role: 'assistant', content: r.data.reply }])
     } catch (e) {
-      setMsgs(m => [...m, { role: 'assistant', content: `⚠️ ${e.response?.data?.detail || 'Tutor unavailable'}` }])
+      setMsgs(m => [...m, { role: 'assistant', content: `Error: ${e.response?.data?.detail || 'Tutor unavailable'}` }])
     } finally { setSending(false) }
   }
 
-  if (loading) return (
-    <div style={{display:'flex',justifyContent:'center',padding:'4rem'}}>
-      <div style={{width:36,height:36,border:'3px solid #EEEDFE',borderTopColor:'#7F77DD',borderRadius:'50%',animation:'spin 0.8s linear infinite'}}/>
-    </div>
-  )
+  if (loading) return <PageSkeleton cards={3}/>
   if (!topic) return null
 
   const mastery = topic.mastery || {}
+  const masteryScore = Math.round(mastery.score || 0)
+  const pal = subjectPalette(topic.subject || topic.room_name || '')
   const sections = [...(topic.content || [])].sort(
     (a, b) => SECTION_ORDER.indexOf(a.section) - SECTION_ORDER.indexOf(b.section)
   )
   const notesLocked = !topic.notes_saved
 
   const TABS = [
+    { key: 'overview', label: 'Overview', icon: Compass },
     { key: 'notes', label: 'Study Notes', icon: BookOpen },
-    { key: 'materials', label: `Materials (${topic.resources?.length || 0})`, icon: Upload },
-    { key: 'test', label: 'Test Yourself', icon: Rocket },
-    { key: 'tutor', label: 'AI Tutor', icon: MessageCircle },
+    { key: 'explain', label: 'AI Explanation', icon: MessageCircle },
+    { key: 'quiz', label: 'Practice Quiz', icon: Rocket },
+    { key: 'progress', label: 'Learning Progress', icon: TrendingUp },
   ]
 
   return (
-    <div style={{maxWidth:1000,margin:'0 auto',padding:'1.5rem'}}>
-      <button onClick={() => navigate(`/rooms/${topic.study_room_id}`)} style={{display:'flex',alignItems:'center',gap:6,background:'none',border:'none',color:'#7F77DD',fontWeight:600,cursor:'pointer',fontFamily:'Sora,sans-serif',fontSize:'0.85rem',marginBottom:12}}>
-        <ArrowLeft size={15}/> Back to room
-      </button>
-
-      {/* header */}
-      <div style={{...card,marginBottom:16}}>
-        <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',flexWrap:'wrap',gap:12}}>
-          <div>
-            <h1 style={{fontSize:'1.4rem',fontWeight:700,color:'#3C3489',margin:0}}>{topic.name}</h1>
-            {topic.description && <p style={{color:'#8B84B8',fontSize:'0.85rem',margin:'4px 0 0'}}>{topic.description}</p>}
-            <div style={{display:'flex',gap:8,marginTop:8,flexWrap:'wrap',alignItems:'center'}}>
-              {topic.subject && <span style={{fontSize:'0.72rem',color:'#6B63A3',background:'#F0EFFE',padding:'2px 10px',borderRadius:12}}>{topic.subject}</span>}
-              {topic.learning_goal && <span style={{fontSize:'0.72rem',color:'#7F77DD',background:'#EEEDFE',padding:'2px 10px',borderRadius:12}}>{topic.learning_goal}</span>}
-              {topic.notes_saved ? (
-                <span style={{fontSize:'0.72rem',color:'#1D9E75',background:'#E1F5EE',padding:'2px 10px',borderRadius:12,display:'inline-flex',alignItems:'center',gap:4}}>
-                  <CheckCircle size={11}/> Notes saved · v{topic.notes_version}
-                  {topic.notes_saved_at && <span style={{color:'#6B63A3'}}>· {new Date(topic.notes_saved_at).toLocaleDateString()}</span>}
-                  {topic.draft_modified && <span style={{color:'#EF9F27'}}>· unsaved changes</span>}
-                </span>
-              ) : sections.length > 0 ? (
-                <span style={{fontSize:'0.72rem',color:'#B45309',background:'#FEF3E0',padding:'2px 10px',borderRadius:12}}>Draft notes — not saved yet</span>
-              ) : null}
-            </div>
+    <div>
+      <PageHeader
+        icon={BookOpen}
+        breadcrumbs={[
+          { label: 'Study Rooms', to: '/rooms' },
+          { label: topic.room_name || topic.subject || 'Subject Room', to: `/rooms/${topic.study_room_id}` },
+          { label: topic.name },
+        ]}
+        title={topic.name}
+        subtitle={topic.description || 'Topic workspace with AI study notes, guided explanations, materials, and adaptive practice.'}
+        actions={
+          <div style={{ display:'flex', gap:8, flexWrap:'wrap', alignItems:'center' }}>
+            {topic.notes_saved ? (
+              <Badge tone="success"><CheckCircle size={11}/> Notes v{topic.notes_version}</Badge>
+            ) : sections.length > 0 ? (
+              <Badge tone="warning">Draft unsaved</Badge>
+            ) : null}
+            <Button size="sm" onClick={() => setTab('quiz')}>
+              <Rocket size={14}/> Practice Quiz
+            </Button>
           </div>
-          <div style={{display:'flex',gap:14,alignItems:'center'}}>
-            <Stat icon={Target} label="Mastery" value={`${Math.round(mastery.score||0)}%`} color="#7F77DD"/>
-            <Stat icon={Brain} label="Accuracy" value={`${Math.round(mastery.accuracy||0)}%`} color="#1D9E75"/>
-            <Stat icon={Clock} label="Attempts" value={mastery.attempts||0} color="#EF9F27"/>
+        }
+      />
+
+      {/* Three-section workspace */}
+      <div className="workspace">
+        {/* LEFT: Topic Navigation */}
+        <aside className="soft-card" style={{ padding:'1.1rem', position:'sticky', top:16 }}>
+          <div style={{ fontSize:'0.72rem', fontWeight:700, color:'var(--text-faint)', letterSpacing:'0.05em', textTransform:'uppercase', marginBottom:10 }}>
+            Workspace
           </div>
-        </div>
-
-        {/* revision plan strip */}
-        {plan?.recommendation && (
-          <div style={{marginTop:14,padding:'10px 14px',background:'#F8F7FF',borderRadius:12,border:'1px solid rgba(127,119,221,0.15)',fontSize:'0.8rem',color:'#4A4185',display:'flex',flexWrap:'wrap',gap:'6px 18px',alignItems:'center'}}>
-            <span style={{fontWeight:700,color:'#534AB7'}}>🧠 Revision plan:</span>
-            <span>What: {(plan.recommendation.what||[]).join(', ')}</span>
-            <span>When: <b>{plan.recommendation.when}</b></span>
-            <span>How much: <b>{plan.recommendation.how_much}</b></span>
-            <span>Difficulty: <b>{plan.recommendation.how_difficult}</b></span>
+          <div style={{ display:'flex', flexDirection:'column', gap:4, marginBottom:16 }}>
+            {TABS.map(t => {
+              const active = tab === t.key
+              return (
+                <button key={t.key} onClick={() => setTab(t.key)} style={{
+                  display:'flex', alignItems:'center', gap:9, padding:'8px 10px', borderRadius:12,
+                  border:'none', cursor:'pointer', textAlign:'left', width:'100%',
+                  fontFamily:"'Plus Jakarta Sans', sans-serif", fontSize:'0.83rem', fontWeight: active ? 700 : 550,
+                  background: active ? 'var(--lavender)' : 'transparent',
+                  color: active ? 'var(--primary)' : 'var(--text-soft)',
+                }}>
+                  <t.icon size={15}/> {t.label}
+                </button>
+              )
+            })}
           </div>
-        )}
-
-        {/* tabs */}
-        <div style={{display:'flex',gap:6,marginTop:16,borderBottom:'1px solid rgba(127,119,221,0.12)',paddingBottom:0,flexWrap:'wrap'}}>
-          {TABS.map(t => (
-            <button key={t.key} onClick={() => setTab(t.key)}
-              style={{display:'flex',alignItems:'center',gap:7,background:'none',border:'none',borderBottom: tab===t.key ? '2px solid #7F77DD' : '2px solid transparent',
-                padding:'8px 14px',fontWeight: tab===t.key ? 700 : 500, color: tab===t.key ? '#534AB7' : '#8B84B8',
-                cursor:'pointer',fontFamily:'Sora,sans-serif',fontSize:'0.85rem',marginBottom:-1}}>
-              <t.icon size={15}/>{t.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* ============ NOTES TAB ============ */}
-      {tab === 'notes' && (
-        <div>
-          {topic.status === 'processing' && (
-            <div style={{...card,textAlign:'center',padding:'2rem'}}>
-              <Loader2 size={28} className="spin" color="#7F77DD"/>
-              <p style={{color:'#8B84B8',marginTop:10}}>AI is generating your study notes… this can take a minute.</p>
-            </div>
-          )}
-
-          {sections.length === 0 && topic.status !== 'processing' && (
-            <div style={{...card,textAlign:'center',padding:'2.5rem'}}>
-              <BookOpen size={40} color="#B4ADEC" style={{marginBottom:10}}/>
-              <h3 style={{color:'#3C3489',margin:'0 0 6px'}}>No study notes yet</h3>
-              <p style={{color:'#8B84B8',fontSize:'0.85rem',margin:'0 0 14px',maxWidth:440,marginLeft:'auto',marginRight:'auto'}}>
-                {topic.resources?.length
-                  ? `${topic.resources.length} material${topic.resources.length>1?'s':''} indexed. Generate comprehensive notes: explanations, definitions, formulas, examples, exam points & more.`
-                  : 'Add a description or upload materials in the Materials tab, then generate AI study notes.'}
-              </p>
-              <button onClick={generateNotes} disabled={generatingNotes}
-                style={{background:'linear-gradient(135deg,#7F77DD,#534AB7)',color:'#fff',border:'none',borderRadius:10,padding:'0.6rem 1.3rem',fontWeight:600,cursor:'pointer',fontFamily:'Sora,sans-serif',display:'inline-flex',alignItems:'center',gap:8}}>
-                {generatingNotes ? <Loader2 size={15} className="spin"/> : <Brain size={15}/>} Generate Study Notes
-              </button>
-            </div>
-          )}
 
           {sections.length > 0 && (
             <>
-              <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12,flexWrap:'wrap',gap:10}}>
-                <p style={{color:'#8B84B8',fontSize:'0.82rem',margin:0}}>
-                  {sections.length} sections
-                  {topic.notes_saved ? ` · saved v${topic.notes_version}` : ' · unsaved draft'}
-                  {topic.draft_modified && topic.notes_saved ? ' · modified since save' : ''}
-                </p>
-                <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
-                  <button onClick={() => setModifyOpen(o => !o)} disabled={modifying}
-                    style={{background:'#fff',border:'1px solid rgba(127,119,221,0.3)',color:'#534AB7',borderRadius:10,padding:'0.5rem 1rem',fontWeight:600,fontSize:'0.8rem',cursor:'pointer',fontFamily:'Sora,sans-serif',display:'flex',alignItems:'center',gap:6}}>
-                    <Wand2 size={13}/> Modify Notes
-                  </button>
-                  <button onClick={generateNotes} disabled={generatingNotes}
-                    style={{background:'#fff',border:'1px solid rgba(127,119,221,0.3)',color:'#534AB7',borderRadius:10,padding:'0.5rem 1rem',fontWeight:600,fontSize:'0.8rem',cursor:'pointer',fontFamily:'Sora,sans-serif',display:'flex',alignItems:'center',gap:6}}>
-                    {generatingNotes ? <Loader2 size={13} className="spin"/> : <RefreshCw size={13}/>} Regenerate
-                  </button>
-                  <button onClick={saveNotes}
-                    style={{background:'linear-gradient(135deg,#1D9E75,#0F7A55)',color:'#fff',border:'none',borderRadius:10,padding:'0.5rem 1rem',fontWeight:600,fontSize:'0.8rem',cursor:'pointer',fontFamily:'Sora,sans-serif',display:'flex',alignItems:'center',gap:6}}>
-                    <Save size={13}/> Save Notes
-                  </button>
-                  <button onClick={markRevised} disabled={revised}
-                    style={{background: revised ? '#E1F5EE' : '#F0EFFE',color: revised ? '#1D9E75' : '#534AB7',border:'none',borderRadius:10,padding:'0.5rem 1rem',fontWeight:600,fontSize:'0.8rem',cursor: revised?'default':'pointer',fontFamily:'Sora,sans-serif',display:'flex',alignItems:'center',gap:6}}>
-                    <CheckCircle size={14}/>{revised ? 'Revised ✓' : 'Mark as Revised'}
-                  </button>
-                </div>
+              <div style={{ fontSize:'0.72rem', fontWeight:700, color:'var(--text-faint)', letterSpacing:'0.05em', textTransform:'uppercase', marginBottom:8, paddingTop:10, borderTop:'1px solid var(--border)' }}>
+                Document Outline
               </div>
-
-              {/* modify-notes panel */}
-              {modifyOpen && (
-                <div style={{...card,marginBottom:12,border:'1px solid rgba(127,119,221,0.3)',background:'#FBFAFF'}}>
-                  <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
-                    <b style={{color:'#3C3489',fontSize:'0.88rem',display:'flex',alignItems:'center',gap:7}}><Wand2 size={15} color="#7F77DD"/> Modify notes with AI</b>
-                    <button onClick={() => setModifyOpen(false)} style={{background:'none',border:'none',color:'#B4ADEC',cursor:'pointer'}}><X size={15}/></button>
-                  </div>
-                  <p style={{color:'#8B84B8',fontSize:'0.78rem',margin:'0 0 8px'}}>
-                    Tell the AI what to change — e.g. "Explain deadlocks in more detail", "Add real-world examples", "Make it simpler", "Add a comparison table". Only the relevant sections are rewritten; the rest stay untouched.
-                  </p>
-                  <textarea value={modifyText} onChange={e=>setModifyText(e.target.value)}
-                    placeholder='e.g. "Add more real-world examples to the concepts section"'
-                    style={{...input,minHeight:64,resize:'vertical',marginBottom:8}}/>
-                  <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
-                    {['Make it simpler','Add more examples','Add formulas','Add exam questions','Explain step by step'].map(s => (
-                      <button key={s} onClick={() => runModify(s)} disabled={modifying}
-                        style={{fontSize:'0.75rem',padding:'4px 10px',borderRadius:14,cursor:'pointer',border:'1px solid rgba(127,119,221,0.3)',background:'#fff',color:'#534AB7',fontFamily:'Sora,sans-serif'}}>
-                        {s}
-                      </button>
-                    ))}
-                    <button onClick={() => runModify()} disabled={modifying || !modifyText.trim()}
-                      style={{marginLeft:'auto',background:'linear-gradient(135deg,#7F77DD,#534AB7)',color:'#fff',border:'none',borderRadius:10,padding:'0.5rem 1.1rem',fontWeight:600,fontSize:'0.8rem',cursor:'pointer',fontFamily:'Sora,sans-serif',display:'flex',alignItems:'center',gap:6,opacity: modifyText.trim()?1:0.6}}>
-                      {modifying ? <Loader2 size={13} className="spin"/> : <Wand2 size={13}/>} Apply Changes
+              <div style={{ display:'flex', flexDirection:'column', gap:2, maxHeight:230, overflowY:'auto', marginBottom:14 }}>
+                {sections.map(s => {
+                  const I = SECTION_ICONS[s.section] || FileText
+                  const isCurrent = activeSection === s.section && tab === 'notes'
+                  return (
+                    <button key={s.id} onClick={() => jumpToSection(s.section)}
+                      style={{
+                        display:'flex', alignItems:'center', gap:7, padding:'6px 8px', borderRadius:9,
+                        border:'none', background: isCurrent ? 'var(--surface-alt)' : 'transparent', cursor:'pointer', textAlign:'left',
+                        fontSize:'0.78rem', color: isCurrent ? 'var(--primary)' : 'var(--text-muted)',
+                        fontWeight: isCurrent ? 650 : 500,
+                      }}>
+                      <I size={13} style={{ flexShrink:0 }}/>
+                      <span style={{ overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{s.title || s.section}</span>
                     </button>
-                  </div>
-                  {modifying && <p style={{fontSize:'0.78rem',color:'#6B63A3',marginTop:8,display:'flex',alignItems:'center',gap:6}}><Loader2 size={12} className="spin"/> AI is rewriting the relevant sections…</p>}
-                </div>
-              )}
-
-              {sections.map(s => (
-                <div key={s.id} style={{...card,marginBottom:10,padding:0,overflow:'hidden'}}>
-                  <button onClick={() => toggleSection(s.section)}
-                    style={{width:'100%',display:'flex',alignItems:'center',gap:10,padding:'0.9rem 1.2rem',background:'none',border:'none',cursor:'pointer',textAlign:'left',fontFamily:'Sora,sans-serif'}}>
-                    {openSections[s.section] ? <ChevronDown size={16} color="#7F77DD"/> : <ChevronRight size={16} color="#7F77DD"/>}
-                    <span style={{fontSize:'1.1rem'}}>{SECTION_ICONS[s.section] || '📄'}</span>
-                    <span style={{fontWeight:700,color:'#3C3489',fontSize:'0.92rem'}}>{s.title || s.section}</span>
-                  </button>
-                  {openSections[s.section] && (
-                    <div style={{padding:'0 1.2rem 1.1rem',borderTop:'1px solid rgba(127,119,221,0.08)'}}>
-                      <NoteBody body={s.body}/>
-                    </div>
-                  )}
-                </div>
-              ))}
+                  )
+                })}
+              </div>
             </>
           )}
-        </div>
-      )}
 
-      {/* ============ MATERIALS TAB ============ */}
-      {tab === 'materials' && (
-        <div>
-          <input ref={fileRef} type="file" multiple accept={ACCEPT} style={{display:'none'}} onChange={upload}/>
-          <div style={{...card,display:'flex',alignItems:'center',gap:14,marginBottom:14,flexWrap:'wrap'}}>
-            <Upload size={22} color="#7F77DD"/>
-            <div style={{flex:1,minWidth:200}}>
-              <b style={{color:'#3C3489',fontSize:'0.9rem'}}>Upload study materials</b>
-              <p style={{color:'#8B84B8',fontSize:'0.78rem',margin:'2px 0 0'}}>Select multiple files at once — PDF, DOCX, PPTX, TXT or MD, up to 10 per batch (15 MB each). Text is extracted and used to ground AI notes, tests & tutor.</p>
-            </div>
-            <button onClick={() => fileRef.current?.click()} disabled={uploading}
-              style={{background:'#F0EFFE',color:'#534AB7',border:'none',borderRadius:10,padding:'0.55rem 1.1rem',fontWeight:600,cursor: uploading?'wait':'pointer',fontFamily:'Sora,sans-serif',fontSize:'0.83rem',display:'flex',alignItems:'center',gap:6,opacity: uploading?0.6:1}}>
-              {uploading ? <Loader2 size={14} className="spin"/> : <Upload size={14}/>} {uploading ? 'Processing…' : 'Choose Files'}
-            </button>
+          {roomTopics.length > 0 && (
+            <>
+              <div style={{ fontSize:'0.72rem', fontWeight:700, color:'var(--text-faint)', letterSpacing:'0.05em', textTransform:'uppercase', marginBottom:8, paddingTop:10, borderTop:'1px solid var(--border)' }}>
+                Topics in Room
+              </div>
+              <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
+                {roomTopics.map(rt => {
+                  const current = String(rt.id) === String(topicId)
+                  return (
+                    <button key={rt.id} onClick={() => navigate(`/topics/${rt.id}`)} style={{
+                      display:'flex', alignItems:'center', justifyContent:'space-between', gap:6,
+                      padding:'7px 9px', borderRadius:10, border:'none', cursor:'pointer', textAlign:'left',
+                      background: current ? 'var(--surface-alt)' : 'transparent',
+                      color: current ? 'var(--primary)' : 'var(--text-soft)',
+                      fontSize:'0.79rem', fontWeight: current ? 700 : 500,
+                    }}>
+                      <span style={{ overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{rt.name}</span>
+                      <span style={{ fontSize:'0.7rem', color:'var(--text-faint)', flexShrink:0 }}>{Math.round(rt.mastery_score || 0)}%</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </>
+          )}
+        </aside>
+
+        {/* CENTER: Tabbed Content */}
+        <div style={{ minWidth:0 }}>
+          <div className="tab-bar" style={{ marginBottom:14 }}>
+            {TABS.map(t => (
+              <button key={t.key} onClick={() => setTab(t.key)} className={`tab-pill${tab === t.key ? ' active' : ''}`}>
+                <t.icon size={15}/> {t.label}
+              </button>
+            ))}
           </div>
 
-          {uploading && (
-            <div style={{...card,textAlign:'center',padding:'1.4rem',marginBottom:14}}>
-              <Loader2 size={24} className="spin" color="#7F77DD"/>
-              <p style={{color:'#8B84B8',fontSize:'0.85rem',marginTop:8}}>Extracting text from your documents…</p>
-            </div>
-          )}
-
-          {uploadResults && (
-            <div style={{...card,marginBottom:14,padding:'0.9rem 1.1rem'}}>
-              <b style={{color:'#3C3489',fontSize:'0.85rem',display:'block',marginBottom:8}}>Upload results</b>
-              {uploadResults.map((r, i) => (
-                <div key={i} style={{display:'flex',alignItems:'center',gap:8,fontSize:'0.82rem',padding:'4px 0',color: r.status==='indexed' ? '#1D9E75' : '#D4537E'}}>
-                  {r.status==='indexed' ? <CheckCircle size={14}/> : <AlertCircle size={14}/>}
-                  <span style={{flex:1}}>{r.filename}</span>
-                  <span style={{color:'#8B84B8'}}>{r.status==='indexed' ? `${(r.chars/1000).toFixed(1)}k chars` : r.error}</span>
-                </div>
-              ))}
-              <button onClick={() => setUploadResults(null)} style={{background:'none',border:'none',color:'#B4ADEC',cursor:'pointer',fontSize:'0.78rem',marginTop:6}}>Dismiss</button>
-            </div>
-          )}
-
-          {(topic.resources||[]).length === 0 && !uploading && (
-            <p style={{color:'#B4ADEC',fontSize:'0.85rem',textAlign:'center',padding:'1rem'}}>No files yet — upload lecture notes, papers or slides to ground the AI.</p>
-          )}
-          {(topic.resources||[]).map(r => (
-            <div key={r.id} style={{...card,display:'flex',alignItems:'center',gap:12,marginBottom:8}}>
-              <FileText size={18} color="#7F77DD"/>
-              <div style={{flex:1}}>
-                <b style={{color:'#3C3489',fontSize:'0.88rem'}}>{r.filename}</b>
-                <span style={{fontSize:'0.75rem',color:'#B4ADEC',marginLeft:8}}>{r.file_type?.toUpperCase()} · {(r.chars/1000).toFixed(1)}k chars</span>
-              </div>
-              <button onClick={() => delResource(r.id)} style={{background:'none',border:'none',color:'#C9C4E8',cursor:'pointer'}}><Trash2 size={15}/></button>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* ============ TEST YOURSELF TAB ============ */}
-      {tab === 'test' && (
-        <div>
-          {notesLocked && assess.phase === 'idle' && (
-            <div style={{...card,maxWidth:560,textAlign:'center',padding:'2rem'}}>
-              <Lock size={34} color="#B4ADEC" style={{marginBottom:10}}/>
-              <h3 style={{color:'#3C3489',margin:'0 0 6px'}}>Test Yourself is locked</h3>
-              <p style={{color:'#8B84B8',fontSize:'0.85rem',margin:'0 0 14px'}}>
-                Tests are generated from your <b>saved</b> study notes. Generate notes in the Study Notes tab, review them, then click <b>Save Notes</b> to unlock.
-              </p>
-              <button onClick={() => setTab('notes')}
-                style={{background:'#F0EFFE',color:'#534AB7',border:'none',borderRadius:10,padding:'0.55rem 1.2rem',fontWeight:600,cursor:'pointer',fontFamily:'Sora,sans-serif'}}>
-                Go to Study Notes
-              </button>
-            </div>
-          )}
-
-          {!notesLocked && assess.phase === 'idle' && (
-            <div style={{...card,maxWidth:620}}>
-              <h3 style={{margin:'0 0 4px',color:'#3C3489',display:'flex',alignItems:'center',gap:8}}><Rocket size={18} color="#7F77DD"/> Test Yourself</h3>
-              <p style={{color:'#8B84B8',fontSize:'0.82rem',margin:'0 0 16px'}}>
-                AI generates a mixed assessment grounded in your saved notes v{topic.notes_version} + uploaded materials + your performance. Objective questions auto-grade; written answers are AI-evaluated against a rubric (scores are estimates).
-              </p>
-              <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
-                <div>
-                  <label style={{fontSize:'0.78rem',color:'#6B63A3',display:'block',marginBottom:4}}>Questions</label>
-                  <select value={assess.count} onChange={e=>setAssess(a=>({...a,count:+e.target.value}))} style={sel}>
-                    {[5,8,10,15,20].map(n=><option key={n} value={n}>{n} questions</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label style={{fontSize:'0.78rem',color:'#6B63A3',display:'block',marginBottom:4}}>Difficulty</label>
-                  <select value={assess.difficulty} onChange={e=>setAssess(a=>({...a,difficulty:e.target.value}))} style={sel}>
-                    <option value="adaptive">Adaptive (AI picks)</option>
-                    <option value="easy">Easy</option>
-                    <option value="medium">Medium</option>
-                    <option value="hard">Hard</option>
-                  </select>
-                </div>
-                <div>
-                  <label style={{fontSize:'0.78rem',color:'#6B63A3',display:'block',marginBottom:4}}>Time limit (optional)</label>
-                  <select value={assess.timeLimit} onChange={e=>setAssess(a=>({...a,timeLimit:+e.target.value}))} style={sel}>
-                    <option value={0}>No timer</option>
-                    <option value={10}>10 minutes</option>
-                    <option value={20}>20 minutes</option>
-                    <option value={30}>30 minutes</option>
-                    <option value={45}>45 minutes</option>
-                  </select>
-                </div>
-              </div>
-              <div style={{marginTop:12}}>
-                <label style={{fontSize:'0.78rem',color:'#6B63A3',display:'block',marginBottom:6}}>Question types (none selected = all applicable)</label>
-                <div style={{display:'flex',flexWrap:'wrap',gap:6}}>
-                  {Object.keys(QTYPE_LABEL).map(t => {
-                    const cur = assess.types || []
-                    const on = cur.includes(t)
-                    return (
-                      <button key={t} onClick={() => {
-                        const next = on ? cur.filter(x=>x!==t) : [...cur, t]
-                        setAssess(a=>({...a, types: next.length ? next : null}))
-                      }} style={{fontSize:'0.75rem',padding:'4px 10px',borderRadius:14,cursor:'pointer',border:'1px solid',
-                        borderColor: on ? '#7F77DD' : 'rgba(127,119,221,0.25)',
-                        background: on ? '#EEEDFE' : '#fff', color: on ? '#534AB7' : '#8B84B8', fontFamily:'Sora,sans-serif', fontWeight: on?600:500}}>
-                        {QTYPE_LABEL[t]}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-              <button onClick={startAssessment} disabled={assess.loading}
-                style={{marginTop:18,background:'linear-gradient(135deg,#7F77DD,#534AB7)',color:'#fff',border:'none',borderRadius:10,padding:'0.6rem 1.4rem',fontWeight:600,cursor:'pointer',fontFamily:'Sora,sans-serif',display:'flex',alignItems:'center',gap:8}}>
-                {assess.loading ? <Loader2 size={15} className="spin"/> : <Rocket size={15}/>} Generate Assessment
-              </button>
-            </div>
-          )}
-
-          {assess.phase === 'loading' && (
-            <div style={{...card,textAlign:'center',padding:'3rem'}}>
-              <Loader2 size={30} className="spin" color="#7F77DD"/>
-              <p style={{color:'#8B84B8',marginTop:12}}>Generating questions grounded in your saved notes…</p>
-            </div>
-          )}
-
-          {assess.phase === 'taking' && (
-            <div>
-              <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12,flexWrap:'wrap',gap:8}}>
-                <span style={{fontSize:'0.85rem',color:'#6B63A3',fontWeight:600}}>
-                  Question {Math.min(Object.keys(assess.answers).length + 1, assess.questions.length)} of {assess.questions.length}
-                </span>
-                <div style={{display:'flex',gap:12,alignItems:'center'}}>
-                  {assess.timeLeft > 0 && (
-                    <span style={{fontSize:'0.8rem',fontWeight:700,color: assess.timeLeft < 60 ? '#D4537E' : '#6B63A3',display:'flex',alignItems:'center',gap:5}}>
-                      <Timer size={14}/> {Math.floor(assess.timeLeft/60)}:{String(assess.timeLeft%60).padStart(2,'0')}
-                    </span>
-                  )}
-                  <button onClick={() => { if(timerRef.current) clearInterval(timerRef.current); setAssess(a=>({...a,phase:'idle',questions:[],answers:{},timeLeft:0})) }}
-                    style={{background:'none',border:'none',color:'#B4ADEC',cursor:'pointer',fontSize:'0.8rem'}}>Quit</button>
-                </div>
-              </div>
-              {assess.questions.map((q, i) => (
-                <div key={i} style={{...card,marginBottom:12}}>
-                  <div style={{display:'flex',gap:8,alignItems:'center',marginBottom:8,flexWrap:'wrap'}}>
-                    <span style={{fontSize:'0.68rem',fontWeight:700,color:'#fff',background:'#7F77DD',padding:'2px 8px',borderRadius:10}}>{QTYPE_LABEL[q.type]||q.type}</span>
-                    <span style={{fontSize:'0.72rem',color:'#B4ADEC'}}>~{q.estimated_time||45}s</span>
-                    {AUTO_TYPES.has(q.type) ? <span style={{fontSize:'0.68rem',color:'#1D9E75'}}>auto-graded</span> : <span style={{fontSize:'0.68rem',color:'#7F77DD'}}>AI-evaluated</span>}
+          {/* ============ OVERVIEW TAB ============ */}
+          {tab === 'overview' && (
+            <div style={{ display:'flex', flexDirection:'column', gap:14 }}>
+              <Card style={{ background:'linear-gradient(125deg, var(--lavender), var(--info-tint))' }}>
+                <div style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start', gap:12, flexWrap:'wrap' }}>
+                  <div>
+                    <Badge tone="lavender" style={{ marginBottom:8 }}>{topic.subject || 'Topic Workspace'}</Badge>
+                    <h2 style={{ margin:'0 0 6px', fontSize:'1.18rem' }}>{topic.name}</h2>
+                    <p style={{ margin:0, fontSize:'0.86rem', color:'var(--text-soft)', lineHeight:1.55 }}>
+                      {topic.description || 'Upload lecture materials, review AI study notes, ask the AI tutor for explanations, and test yourself.'}
+                    </p>
                   </div>
-                  <p style={{color:'#3C3489',fontWeight:600,fontSize:'0.92rem',margin:'0 0 10px',whiteSpace:'pre-wrap'}}>{q.question_text}</p>
+                  <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+                    <Button size="sm" onClick={() => setTab('notes')}><BookOpen size={14}/> Open Notes</Button>
+                    <Button size="sm" variant="secondary" onClick={() => setTab('explain')}><Sparkles size={14}/> AI Explanation</Button>
+                  </div>
+                </div>
+              </Card>
 
-                  {(q.type === 'mcq' || q.type === 'truefalse' || q.type === 'assertion_reason') ? (
-                    <div style={{display:'flex',flexDirection:'column',gap:6}}>
-                      {(q.options||[]).map((opt, oi) => {
-                        const sel = assess.answers[i]?.selected === oi
+              {/* Study Materials Uploader & List */}
+              <Card>
+                <input ref={fileRef} type="file" multiple accept={ACCEPT} style={{display:'none'}} onChange={upload}/>
+                <div style={{ display:'flex', alignItems:'center', gap:14, flexWrap:'wrap', marginBottom: (topic.resources?.length || uploadResults || uploading) ? 14 : 0 }}>
+                  <div style={{ width:44, height:44, borderRadius:14, background:'var(--info-tint)', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0 }}>
+                    <Upload size={20} color="var(--info-deep, #2E6FA8)"/>
+                  </div>
+                  <div style={{ flex:1, minWidth:200 }}>
+                    <h3 style={{ margin:0, fontSize:'0.98rem' }}>Study Materials ({topic.resources?.length || 0})</h3>
+                    <p style={{ color:'var(--text-muted)', fontSize:'0.79rem', margin:'2px 0 0' }}>
+                      PDF, DOCX, PPTX, TXT or MD (up to 10 files, 15 MB each). Extracted text grounds AI notes, explanations & tests.
+                    </p>
+                  </div>
+                  <Button variant="soft" size="sm" onClick={() => fileRef.current?.click()} disabled={uploading}>
+                    {uploading ? <Loader2 size={14} className="spin"/> : <Upload size={14}/>} {uploading ? 'Processing…' : 'Upload Files'}
+                  </Button>
+                </div>
+
+                {uploading && (
+                  <div style={{ textAlign:'center', padding:'1rem', background:'var(--surface-alt)', borderRadius:14, marginBottom:10 }}>
+                    <Loader2 size={20} className="spin" color="var(--primary)"/>
+                    <p style={{ color:'var(--text-muted)', fontSize:'0.82rem', margin:'6px 0 0' }}>Extracting text from your documents…</p>
+                  </div>
+                )}
+
+                {uploadResults && (
+                  <div style={{ marginBottom:10, padding:'10px 12px', background:'var(--surface-alt)', borderRadius:14 }}>
+                    <b style={{ color:'var(--text)', fontSize:'0.82rem', display:'block', marginBottom:6 }}>Upload results</b>
+                    {uploadResults.map((r, i) => (
+                      <div key={i} style={{ display:'flex', alignItems:'center', gap:8, fontSize:'0.8rem', padding:'3px 0', color: r.status==='indexed' ? 'var(--success-deep)' : 'var(--error)' }}>
+                        {r.status==='indexed' ? <CheckCircle size={13}/> : <AlertCircle size={13}/>}
+                        <span style={{ flex:1 }}>{r.filename}</span>
+                        <span style={{ color:'var(--text-muted)' }}>{r.status==='indexed' ? `${(r.chars/1000).toFixed(1)}k chars` : r.error}</span>
+                      </div>
+                    ))}
+                    <button onClick={() => setUploadResults(null)} style={{ background:'none', border:'none', color:'var(--text-faint)', cursor:'pointer', fontSize:'0.75rem', marginTop:4 }}>Dismiss</button>
+                  </div>
+                )}
+
+                {(topic.resources || []).length === 0 && !uploading ? (
+                  <p style={{ color:'var(--text-faint)', fontSize:'0.82rem', margin:'10px 0 0' }}>No materials uploaded yet — upload slides or notes, or generate AI notes directly.</p>
+                ) : (
+                  <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+                    {(topic.resources || []).map(r => (
+                      <div key={r.id} style={{ display:'flex', alignItems:'center', gap:10, padding:'9px 12px', borderRadius:12, background:'var(--bg)', border:'1px solid var(--border)' }}>
+                        <FileText size={16} color="var(--primary)"/>
+                        <div style={{ flex:1, minWidth:0 }}>
+                          <div style={{ color:'var(--text)', fontSize:'0.85rem', fontWeight:600, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{r.filename}</div>
+                          <div style={{ fontSize:'0.72rem', color:'var(--text-muted)' }}>{r.file_type?.toUpperCase()} · {(r.chars/1000).toFixed(1)}k chars</div>
+                        </div>
+                        <button onClick={() => delResource(r.id)} aria-label="Delete resource" style={{ background:'none', border:'none', color:'var(--icon-muted)', cursor:'pointer', padding:6 }}>
+                          <Trash2 size={14}/>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+            </div>
+          )}
+
+          {/* ============ STUDY NOTES TAB ============ */}
+          {tab === 'notes' && (
+            <div>
+              {topic.status === 'processing' && (
+                <Card style={{ textAlign:'center', padding:'2.5rem' }}>
+                  <EmptyLearn width={140} height={105}/>
+                  <p style={{ color:'var(--text-muted)', marginTop:10 }}>AI is generating your study notes… this can take a minute.</p>
+                </Card>
+              )}
+
+              {sections.length === 0 && topic.status !== 'processing' && (
+                <EmptyState
+                  illustration={<EmptyLearn/>}
+                  title="No study notes yet"
+                  message={topic.resources?.length
+                    ? `${topic.resources.length} material${topic.resources.length>1?'s':''} indexed. Generate comprehensive AI study notes with explanations, formulas, examples, and exam points.`
+                    : 'Upload materials in Overview or generate AI study notes directly from your topic description.'}
+                  action={
+                    <div style={{ display:'flex', gap:10, flexWrap:'wrap', justifyContent:'center' }}>
+                      <Button onClick={generateNotes} disabled={generatingNotes}>
+                        {generatingNotes ? <Loader2 size={15} className="spin"/> : <Brain size={15}/>} Generate Study Notes
+                      </Button>
+                      <Button variant="secondary" onClick={() => setTab('overview')}>Upload Materials</Button>
+                    </div>
+                  }
+                />
+              )}
+
+              {sections.length > 0 && (
+                <>
+                  <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:12, flexWrap:'wrap', gap:10 }}>
+                    <div style={{ display:'flex', alignItems:'center', gap:8, flexWrap:'wrap' }}>
+                      <Badge tone="info">{sections.length} sections</Badge>
+                      <span style={{ color:'var(--text-muted)', fontSize:'0.8rem' }}>
+                        {topic.notes_saved ? `Saved v${topic.notes_version}` : 'Unsaved draft'}
+                        {topic.draft_modified && topic.notes_saved ? ' · modified since save' : ''}
+                      </span>
+                    </div>
+                    <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+                      <Button size="sm" variant="secondary" onClick={() => setModifyOpen(o => !o)} disabled={modifying}>
+                        <Wand2 size={13}/> Modify
+                      </Button>
+                      <Button size="sm" variant="secondary" onClick={generateNotes} disabled={generatingNotes}>
+                        {generatingNotes ? <Loader2 size={13} className="spin"/> : <RefreshCw size={13}/>} Regenerate
+                      </Button>
+                      <Button size="sm" onClick={saveNotes} style={{ background:'var(--success-deep)', boxShadow:'none' }}>
+                        <Save size={13}/> Save Notes
+                      </Button>
+                      <Button size="sm" variant="soft" onClick={markRevised} disabled={revised}>
+                        <CheckCircle size={13}/> {revised ? 'Revised' : 'Mark Revised'}
+                      </Button>
+                    </div>
+                  </div>
+
+                  {modifyOpen && (
+                    <Card style={{ marginBottom:14, background:'var(--lavender)' }}>
+                      <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:8 }}>
+                        <b style={{ color:'var(--text)', fontSize:'0.9rem', display:'flex', alignItems:'center', gap:7 }}>
+                          <Wand2 size={15} color="var(--primary)"/> Modify notes with AI
+                        </b>
+                        <button onClick={() => setModifyOpen(false)} style={{ background:'none', border:'none', color:'var(--icon-muted)', cursor:'pointer' }}><X size={15}/></button>
+                      </div>
+                      <p style={{ color:'var(--text-muted)', fontSize:'0.79rem', margin:'0 0 8px' }}>
+                        Describe what to improve — only the relevant sections are rewritten.
+                      </p>
+                      <textarea value={modifyText} onChange={e=>setModifyText(e.target.value)}
+                        placeholder='e.g. "Add more real-world examples to the concepts section"'
+                        style={{ ...input, minHeight:68, resize:'vertical', marginBottom:10, background:'var(--surface)' }}/>
+                      <div style={{ display:'flex', gap:6, flexWrap:'wrap', alignItems:'center' }}>
+                        {['Make it simpler','Add more examples','Add formulas','Add exam questions','Explain step by step'].map(s => (
+                          <button key={s} onClick={() => runModify(s)} disabled={modifying}
+                            style={{ fontSize:'0.75rem', padding:'5px 11px', borderRadius:999, cursor:'pointer', border:'1px solid var(--border-strong)', background:'var(--surface)', color:'var(--primary)', fontWeight:600 }}>
+                            {s}
+                          </button>
+                        ))}
+                        <Button size="sm" onClick={() => runModify()} disabled={modifying || !modifyText.trim()} style={{ marginLeft:'auto' }}>
+                          {modifying ? <Loader2 size={13} className="spin"/> : <Wand2 size={13}/>} Apply
+                        </Button>
+                      </div>
+                      {modifying && <p style={{ fontSize:'0.78rem', color:'var(--text-muted)', marginTop:8, display:'flex', alignItems:'center', gap:6 }}><Loader2 size={12} className="spin"/> AI is rewriting the relevant sections…</p>}
+                    </Card>
+                  )}
+
+                  <Card style={{ padding:'1.8rem 2rem' }}>
+                    <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', paddingBottom:'1rem', marginBottom:'1.4rem', borderBottom:'1px solid var(--border)', flexWrap:'wrap', gap:8 }}>
+                      <div>
+                        <div style={{ fontSize:'0.72rem', fontWeight:700, color:'var(--primary)', textTransform:'uppercase', letterSpacing:'0.05em' }}>
+                          {topic.subject || 'Study Document'}
+                        </div>
+                        <h2 style={{ margin:'2px 0 0', fontSize:'1.3rem', color:'var(--text)' }}>{topic.name} — Complete Study Notes</h2>
+                      </div>
+                      <Badge tone="lavender">{sections.length} parts · Single Document</Badge>
+                    </div>
+
+                    <div className="study-doc">
+                      {sections.map(s => {
+                        const I = SECTION_ICONS[s.section] || FileText
                         return (
-                          <button key={oi} onClick={() => setAnswer(i, 'selected', oi)}
-                            style={{textAlign:'left',padding:'0.55rem 0.9rem',borderRadius:10,cursor:'pointer',fontFamily:'Sora,sans-serif',fontSize:'0.85rem',
-                              border: sel ? '2px solid #7F77DD' : '1px solid rgba(127,119,221,0.2)',
-                              background: sel ? '#EEEDFE' : '#fff', color:'#3C3489', fontWeight: sel?600:400}}>
-                            {String.fromCharCode(65+oi)}. {opt}
+                          <section key={s.id} id={`note-sec-${s.section}`} className="study-doc-section" style={{ scrollMarginTop: 18 }}>
+                            <h2>
+                              <span style={{ width:28, height:28, borderRadius:8, background:'var(--lavender)', display:'inline-flex', alignItems:'center', justifyContent:'center', color:'var(--primary)', flexShrink:0 }}>
+                                <I size={15} strokeWidth={1.9}/>
+                              </span>
+                              {s.title || s.section}
+                            </h2>
+                            <MarkdownMath content={s.body}/>
+                          </section>
+                        )
+                      })}
+                    </div>
+                  </Card>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* ============ AI EXPLANATION TAB ============ */}
+          {tab === 'explain' && (
+            <div className="soft-card" style={{ padding:0, display:'flex', flexDirection:'column', height:'66vh', minHeight:460, overflow:'hidden' }}>
+              <div style={{ padding:'0.9rem 1.2rem', borderBottom:'1px solid var(--border)', display:'flex', alignItems:'center', gap:10, flexWrap:'wrap', background:'linear-gradient(90deg, var(--info-tint), var(--surface))' }}>
+                <AiSpark width={36} height={36}/>
+                <div>
+                  <b style={{ color:'var(--text)', fontSize:'0.92rem' }}>AI Explanation &amp; Tutor — {topic.name}</b>
+                  <div style={{ fontSize:'0.73rem', color:'var(--text-muted)' }}>Grounded in your saved notes and study materials</div>
+                </div>
+                <div style={{ marginLeft:'auto', display:'flex', gap:5, flexWrap:'wrap' }}>
+                  {MODES.map(m => (
+                    <button key={m.key} onClick={() => setChatMode(m.key)}
+                      style={{
+                        fontSize:'0.72rem', padding:'4px 10px', borderRadius:999, cursor:'pointer',
+                        border:`1px solid ${chatMode===m.key ? 'var(--primary)' : 'var(--border)'}`,
+                        background: chatMode===m.key ? 'var(--lavender)' : 'var(--surface)',
+                        color: chatMode===m.key ? 'var(--primary)' : 'var(--text-muted)',
+                        fontWeight: chatMode===m.key ? 700 : 550,
+                      }}>
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ flex:1, overflowY:'auto', padding:'1.1rem 1.2rem', display:'flex', flexDirection:'column', gap:10 }}>
+                {msgs.length === 0 && !sending && (
+                  <div style={{ textAlign:'center', margin:'auto 0', padding:'1rem' }}>
+                    <AiSpark width={56} height={56}/>
+                    <h3 style={{ margin:'10px 0 4px', fontSize:'1rem' }}>Ask for an explanation</h3>
+                    <p style={{ color:'var(--text-muted)', fontSize:'0.84rem', maxWidth:420, margin:'0 auto 14px' }}>
+                      Explore {topic.name} step by step, ask doubts, request examples, or practice a mock interview.
+                    </p>
+                    <div style={{ display:'flex', gap:8, justifyContent:'center', flexWrap:'wrap' }}>
+                      {[
+                        [`Explain ${topic.name} simply from scratch`, 'explain'],
+                        [`Give me 2 real-world examples of ${topic.name}`, 'examples'],
+                        [`Quiz me orally on ${topic.name}`, 'revision'],
+                      ].map(([prompt, m]) => (
+                        <button key={prompt} onClick={() => { setChatMode(m); sendChat(prompt, m) }}
+                          style={{ padding:'7px 13px', borderRadius:999, border:'1px solid var(--border-strong)', background:'var(--lavender)', color:'var(--primary)', fontSize:'0.78rem', fontWeight:600, cursor:'pointer' }}>
+                          {prompt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {msgs.map((m, i) => (
+                  <div key={i} style={{ alignSelf: m.role==='user' ? 'flex-end' : 'flex-start', maxWidth:'84%' }}>
+                    <div style={{
+                      padding:'0.75rem 1.05rem', borderRadius:14, fontSize:'0.87rem', lineHeight:1.6,
+                      background: m.role==='user' ? 'linear-gradient(135deg,var(--primary),var(--primary-deep))' : 'var(--surface-alt)',
+                      color: m.role==='user' ? '#fff' : 'var(--text)',
+                      borderTopRightRadius: m.role==='user'?4:14, borderTopLeftRadius: m.role==='user'?14:4,
+                      wordBreak:'break-word',
+                    }}>
+                      {m.role === 'user'
+                        ? <span style={{ whiteSpace:'pre-wrap' }}>{m.content}</span>
+                        : <MarkdownMath content={m.content}/>}
+                    </div>
+                  </div>
+                ))}
+                {sending && (
+                  <div style={{ alignSelf:'flex-start' }}>
+                    <div style={{ padding:'0.65rem 1rem', borderRadius:14, background:'var(--surface-alt)', display:'flex', gap:5, alignItems:'center' }}>
+                      <span style={{ width:6, height:6, borderRadius:'50%', background:'var(--primary)', animation:'bounce 1s infinite' }}/>
+                      <span style={{ width:6, height:6, borderRadius:'50%', background:'var(--primary)', animation:'bounce 1s 0.15s infinite' }}/>
+                      <span style={{ width:6, height:6, borderRadius:'50%', background:'var(--primary)', animation:'bounce 1s 0.3s infinite' }}/>
+                    </div>
+                  </div>
+                )}
+                <div ref={chatEnd}/>
+              </div>
+
+              <div style={{ padding:'0.85rem 1.2rem', borderTop:'1px solid var(--border)', display:'flex', gap:8 }}>
+                <input value={chatInput} onChange={e=>setChatInput(e.target.value)}
+                  onKeyDown={e => e.key==='Enter' && !e.shiftKey && (e.preventDefault(), sendChat())}
+                  placeholder={`Ask about ${topic.name} (${MODES.find(m=>m.key===chatMode)?.label})…`}
+                  style={{ ...input, flex:1 }}/>
+                <Button onClick={() => sendChat()} disabled={sending || !chatInput.trim()} style={{ width:44, padding:0 }}>
+                  <Send size={16}/>
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* ============ PRACTICE QUIZ TAB ============ */}
+          {tab === 'quiz' && (
+            <div>
+              {notesLocked && assess.phase === 'idle' && (
+                <EmptyState
+                  illustration={<EmptyLearn/>}
+                  title="Practice Quiz is locked"
+                  message="Assessments are generated from your saved study notes. Open the Study Notes tab, review or generate notes, then click Save Notes to unlock."
+                  action={<Button onClick={() => setTab('notes')}>Go to Study Notes</Button>}
+                />
+              )}
+
+              {!notesLocked && assess.phase === 'idle' && (
+                <Card style={{ background:'linear-gradient(180deg, var(--lavender), var(--surface) 38%)' }}>
+                  <h3 style={{ margin:'0 0 4px', color:'var(--text)', display:'flex', alignItems:'center', gap:8 }}>
+                    <Rocket size={18} color="var(--primary)"/> Practice Quiz — {topic.name}
+                  </h3>
+                  <p style={{ color:'var(--text-muted)', fontSize:'0.83rem', margin:'0 0 16px', lineHeight:1.5 }}>
+                    Grounded in saved notes v{topic.notes_version} and uploaded materials. Objective questions auto-grade; written answers are AI-evaluated against a rubric.
+                  </p>
+                  <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(170px, 1fr))', gap:12 }}>
+                    <div>
+                      <label style={{ fontSize:'0.78rem', fontWeight:600, color:'var(--text-muted)', display:'block', marginBottom:5 }}>Questions</label>
+                      <select value={assess.count} onChange={e=>setAssess(a=>({...a,count:+e.target.value}))} style={sel}>
+                        {[5,8,10,15,20].map(n=><option key={n} value={n}>{n} questions</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label style={{ fontSize:'0.78rem', fontWeight:600, color:'var(--text-muted)', display:'block', marginBottom:5 }}>Difficulty</label>
+                      <select value={assess.difficulty} onChange={e=>setAssess(a=>({...a,difficulty:e.target.value}))} style={sel}>
+                        <option value="adaptive">Adaptive (AI picks)</option>
+                        <option value="easy">Easy</option>
+                        <option value="medium">Medium</option>
+                        <option value="hard">Hard</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label style={{ fontSize:'0.78rem', fontWeight:600, color:'var(--text-muted)', display:'block', marginBottom:5 }}>Time limit</label>
+                      <select value={assess.timeLimit} onChange={e=>setAssess(a=>({...a,timeLimit:+e.target.value}))} style={sel}>
+                        <option value={0}>No timer</option>
+                        <option value={10}>10 minutes</option>
+                        <option value={20}>20 minutes</option>
+                        <option value={30}>30 minutes</option>
+                        <option value={45}>45 minutes</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div style={{ marginTop:14 }}>
+                    <label style={{ fontSize:'0.78rem', fontWeight:600, color:'var(--text-muted)', display:'block', marginBottom:6 }}>Question types (none selected = all applicable)</label>
+                    <div style={{ display:'flex', flexWrap:'wrap', gap:6 }}>
+                      {Object.keys(QTYPE_LABEL).map(t => {
+                        const cur = assess.types || []
+                        const on = cur.includes(t)
+                        return (
+                          <button key={t} onClick={() => {
+                            const next = on ? cur.filter(x=>x!==t) : [...cur, t]
+                            setAssess(a=>({...a, types: next.length ? next : null}))
+                          }} style={{
+                            fontSize:'0.75rem', padding:'5px 11px', borderRadius:999, cursor:'pointer',
+                            border:`1px solid ${on ? 'var(--primary)' : 'var(--border)'}`,
+                            background: on ? 'var(--lavender)' : 'var(--surface)',
+                            color: on ? 'var(--primary)' : 'var(--text-muted)',
+                            fontWeight: on ? 700 : 500,
+                          }}>
+                            {QTYPE_LABEL[t]}
                           </button>
                         )
                       })}
                     </div>
-                  ) : (
-                    <textarea placeholder={q.type === 'coding' ? 'Write your code / pseudocode here…' : 'Type your answer…'}
-                      value={assess.answers[i]?.text_answer || ''}
-                      onChange={e => setAnswer(i, 'text_answer', e.target.value)}
-                      style={{width:'100%',minHeight: q.type==='long_answer'||q.type==='case' ? 130 : 80,padding:'0.6rem 0.8rem',borderRadius:10,border:'1px solid rgba(127,119,221,0.25)',fontFamily:q.type==='coding'?'monospace':'Sora,sans-serif',fontSize:'0.85rem',resize:'vertical',boxSizing:'border-box'}}/>
-                  )}
+                  </div>
+                  <Button onClick={startAssessment} disabled={assess.loading} style={{ marginTop:18 }}>
+                    {assess.loading ? <Loader2 size={15} className="spin"/> : <Rocket size={15}/>} Generate Practice Quiz
+                  </Button>
+                </Card>
+              )}
+
+              {assess.phase === 'loading' && (
+                <Card style={{ textAlign:'center', padding:'3rem' }}>
+                  <Loader2 size={28} className="spin" color="var(--primary)"/>
+                  <p style={{ color:'var(--text-muted)', marginTop:12 }}>Generating questions grounded in your saved notes…</p>
+                </Card>
+              )}
+
+              {assess.phase === 'taking' && (
+                <div>
+                  <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:12, flexWrap:'wrap', gap:8 }}>
+                    <Badge tone="lavender">
+                      {Object.keys(assess.answers).length}/{assess.questions.length} answered
+                    </Badge>
+                    <div style={{ display:'flex', gap:12, alignItems:'center' }}>
+                      {assess.timeLeft > 0 && (
+                        <span style={{ fontSize:'0.82rem', fontWeight:700, color: assess.timeLeft < 60 ? 'var(--error)' : 'var(--text-muted)', display:'flex', alignItems:'center', gap:5 }}>
+                          <Timer size={14}/> {Math.floor(assess.timeLeft/60)}:{String(assess.timeLeft%60).padStart(2,'0')}
+                        </span>
+                      )}
+                      <Button size="sm" variant="secondary" onClick={() => { if(timerRef.current) clearInterval(timerRef.current); setAssess(a=>({...a,phase:'idle',questions:[],answers:{},timeLeft:0})) }}>
+                        Exit Quiz
+                      </Button>
+                    </div>
+                  </div>
+                  {assess.questions.map((q, i) => (
+                    <Card key={i} style={{ marginBottom:12 }}>
+                      <div style={{ display:'flex', gap:8, alignItems:'center', marginBottom:8, flexWrap:'wrap' }}>
+                        <Badge tone="primary">Q{i + 1} · {QTYPE_LABEL[q.type]||q.type}</Badge>
+                        <span style={{ fontSize:'0.72rem', color:'var(--text-faint)' }}>~{q.estimated_time||45}s</span>
+                        {AUTO_TYPES.has(q.type) ? <Badge tone="success">auto-graded</Badge> : <Badge tone="info">AI-evaluated</Badge>}
+                      </div>
+                      <p style={{ color:'var(--text)', fontWeight:600, fontSize:'0.93rem', margin:'0 0 12px', whiteSpace:'pre-wrap' }}>{q.question_text}</p>
+
+                      {(q.type === 'mcq' || q.type === 'truefalse' || q.type === 'assertion_reason') ? (
+                        <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+                          {(q.options||[]).map((opt, oi) => {
+                            const selectedOpt = assess.answers[i]?.selected === oi
+                            return (
+                              <button key={oi} onClick={() => setAnswer(i, 'selected', oi)}
+                                style={{
+                                  textAlign:'left', padding:'0.7rem 1rem', borderRadius:12, cursor:'pointer',
+                                  fontFamily:'Inter,sans-serif', fontSize:'0.86rem',
+                                  border: selectedOpt ? '2px solid var(--primary)' : '1.5px solid var(--border)',
+                                  background: selectedOpt ? 'var(--lavender)' : 'var(--surface)',
+                                  color: selectedOpt ? 'var(--primary)' : 'var(--text)',
+                                  fontWeight: selectedOpt ? 650 : 400,
+                                }}>
+                                {String.fromCharCode(65+oi)}. {opt}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      ) : (
+                        <textarea placeholder={q.type === 'coding' ? 'Write your code / pseudocode here…' : 'Type your answer…'}
+                          value={assess.answers[i]?.text_answer || ''}
+                          onChange={e => setAnswer(i, 'text_answer', e.target.value)}
+                          style={{ ...input, minHeight: q.type==='long_answer'||q.type==='case' ? 130 : 85, fontFamily: q.type==='coding'?'monospace':'Inter,sans-serif', resize:'vertical' }}/>
+                      )}
+                    </Card>
+                  ))}
+                  <Button onClick={submitAssessment} style={{ background:'var(--success-deep)', boxShadow:'none' }}>
+                    <Award size={16}/> Submit Assessment
+                  </Button>
                 </div>
-              ))}
-              <button onClick={submitAssessment}
-                style={{background:'linear-gradient(135deg,#1D9E75,#0F7A55)',color:'#fff',border:'none',borderRadius:12,padding:'0.7rem 1.6rem',fontWeight:700,fontSize:'0.9rem',cursor:'pointer',fontFamily:'Sora,sans-serif',display:'flex',alignItems:'center',gap:8}}>
-                <Award size={16}/> Submit Assessment
-              </button>
+              )}
+
+              {assess.phase === 'done' && assess.result && (
+                <AssessmentResult result={assess.result} questions={assess.questions}
+                  onRestart={() => setAssess(a=>({...a,phase:'idle',questions:[],answers:{},result:null,timeLeft:0}))}/>
+              )}
             </div>
           )}
 
-          {assess.phase === 'done' && assess.result && (
-            <AssessmentResult result={assess.result} questions={assess.questions}
-              onRestart={() => setAssess(a=>({...a,phase:'idle',questions:[],answers:{},result:null,timeLeft:0}))}/>
+          {/* ============ LEARNING PROGRESS TAB ============ */}
+          {tab === 'progress' && (
+            <div style={{ display:'flex', flexDirection:'column', gap:14 }}>
+              <Card>
+                <div style={{ display:'flex', alignItems:'center', gap:20, flexWrap:'wrap' }}>
+                  <ProgressRing value={masteryScore} size={96} stroke={10} color={masteryScore >= 75 ? 'var(--success)' : pal.solidDeep}>
+                    <span style={{ fontSize:'1.3rem', fontWeight:800 }}>{masteryScore}%</span>
+                  </ProgressRing>
+                  <div style={{ flex:1, minWidth:200 }}>
+                    <h3 style={{ margin:'0 0 6px', fontSize:'1.05rem' }}>Topic Mastery Breakdown</h3>
+                    <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(120px, 1fr))', gap:10 }}>
+                      <div style={{ padding:'8px 12px', borderRadius:12, background:'var(--lavender)' }}>
+                        <div style={{ fontSize:'0.72rem', color:'var(--text-muted)' }}>Accuracy</div>
+                        <div style={{ fontSize:'1.1rem', fontWeight:800, color:'var(--primary)' }}>{Math.round(mastery.accuracy || 0)}%</div>
+                      </div>
+                      <div style={{ padding:'8px 12px', borderRadius:12, background:'var(--success-tint)' }}>
+                        <div style={{ fontSize:'0.72rem', color:'var(--text-muted)' }}>Retention</div>
+                        <div style={{ fontSize:'1.1rem', fontWeight:800, color:'var(--success-deep)' }}>{Math.round(mastery.retention_score ?? 100)}%</div>
+                      </div>
+                      <div style={{ padding:'8px 12px', borderRadius:12, background:'var(--info-tint)' }}>
+                        <div style={{ fontSize:'0.72rem', color:'var(--text-muted)' }}>Attempts</div>
+                        <div style={{ fontSize:'1.1rem', fontWeight:800, color:'var(--info-deep, #2E6FA8)' }}>{mastery.attempts || 0}</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </Card>
+
+              <Card>
+                <h3 style={{ margin:'0 0 10px', fontSize:'0.98rem' }}>Recent Assessment Attempts</h3>
+                {attempts.length === 0 ? (
+                  <p style={{ margin:0, fontSize:'0.84rem', color:'var(--text-muted)' }}>
+                    No assessment attempts recorded for this topic yet. Take a Practice Quiz to start tracking progress.
+                  </p>
+                ) : (
+                  <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+                    {attempts.map((a, idx) => (
+                      <div key={a.id || idx} style={{ display:'flex', justifyContent:'space-between', alignItems:'center', padding:'10px 12px', borderRadius:12, background:'var(--bg)', border:'1px solid var(--border)' }}>
+                        <div>
+                          <div style={{ fontSize:'0.85rem', fontWeight:650, color:'var(--text)' }}>Attempt #{a.id || (attempts.length - idx)}</div>
+                          <div style={{ fontSize:'0.74rem', color:'var(--text-muted)' }}>
+                            {a.created_at ? new Date(a.created_at).toLocaleDateString() : 'Recorded session'}
+                            {a.total_time ? ` · ${Math.round(a.total_time)}s` : ''}
+                          </div>
+                        </div>
+                        <Badge tone={(a.ai_score ?? a.accuracy ?? 0) >= 70 ? 'success' : 'warning'}>
+                          {Math.round(a.ai_score ?? a.accuracy ?? 0)}%
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+            </div>
           )}
         </div>
-      )}
 
-      {/* ============ TUTOR TAB ============ */}
-      {tab === 'tutor' && (
-        <div style={{...card,padding:0,display:'flex',flexDirection:'column',height:'62vh'}}>
-          <div style={{padding:'0.8rem 1.2rem',borderBottom:'1px solid rgba(127,119,221,0.1)',display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>
-            <MessageCircle size={16} color="#7F77DD"/>
-            <b style={{color:'#3C3489',fontSize:'0.9rem'}}>AI Tutor — {topic.name}</b>
-            <div style={{marginLeft:'auto',display:'flex',gap:5,flexWrap:'wrap'}}>
-              {MODES.map(m => (
-                <button key={m.key} onClick={() => setChatMode(m.key)}
-                  style={{fontSize:'0.7rem',padding:'3px 9px',borderRadius:12,cursor:'pointer',border:'1px solid',fontFamily:'Sora,sans-serif',
-                    borderColor: chatMode===m.key ? '#7F77DD' : 'rgba(127,119,221,0.2)',
-                    background: chatMode===m.key ? '#EEEDFE' : '#fff', color: chatMode===m.key ? '#534AB7' : '#8B84B8', fontWeight: chatMode===m.key?700:500}}>
-                  {m.label}
-                </button>
-              ))}
+        {/* RIGHT: Learning Progress & Recommended Practice */}
+        <aside style={{ display:'flex', flexDirection:'column', gap:14, position:'sticky', top:16 }}>
+          <Card style={{ textAlign:'center' }}>
+            <div style={{ fontSize:'0.72rem', fontWeight:700, color:'var(--text-faint)', letterSpacing:'0.05em', textTransform:'uppercase', marginBottom:10 }}>
+              Learning Progress
             </div>
-          </div>
+            <ProgressRing value={masteryScore} size={92} stroke={9} color={masteryScore >= 75 ? 'var(--success)' : 'var(--primary)'}>
+              <span style={{ fontSize:'1.2rem', fontWeight:800 }}>{masteryScore}%</span>
+            </ProgressRing>
+            <div style={{ fontWeight:700, fontSize:'0.92rem', marginTop:10 }}>Topic Mastery</div>
+            <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8, marginTop:12 }}>
+              <div style={{ padding:'8px', borderRadius:12, background:'var(--info-tint)' }}>
+                <div style={{ fontSize:'0.68rem', color:'var(--text-muted)' }}>Accuracy</div>
+                <div style={{ fontWeight:800, fontSize:'0.98rem', color:'var(--info-deep, #2E6FA8)' }}>{Math.round(mastery.accuracy||0)}%</div>
+              </div>
+              <div style={{ padding:'8px', borderRadius:12, background:'var(--warning-tint)' }}>
+                <div style={{ fontSize:'0.68rem', color:'var(--text-muted)' }}>Attempts</div>
+                <div style={{ fontWeight:800, fontSize:'0.98rem', color:'var(--warning)' }}>{mastery.attempts||0}</div>
+              </div>
+            </div>
+          </Card>
 
-          <div style={{flex:1,overflowY:'auto',padding:'1rem 1.2rem',display:'flex',flexDirection:'column',gap:10}}>
-            {msgs.length === 0 && !sending && (
-              <p style={{color:'#B4ADEC',fontSize:'0.85rem',textAlign:'center',marginTop:30}}>
-                Ask anything about {topic.name}. I can explain concepts, give hints, run oral revision or a mock interview — grounded in your saved notes.
+          <Card style={{ background:'linear-gradient(180deg, var(--lavender), var(--surface) 65%)' }}>
+            <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:8 }}>
+              <Brain size={16} color="var(--primary)"/>
+              <span style={{ fontWeight:700, fontSize:'0.88rem' }}>Recommended Practice</span>
+            </div>
+            {plan?.recommendation ? (
+              <div style={{ fontSize:'0.8rem', color:'var(--text-soft)', display:'flex', flexDirection:'column', gap:6, lineHeight:1.45 }}>
+                <div><b>Focus:</b> {(plan.recommendation.what||[]).join(', ') || topic.name}</div>
+                <div><b>When:</b> {plan.recommendation.when}</div>
+                <div><b>Volume:</b> {plan.recommendation.how_much}</div>
+                <div><b>Difficulty:</b> {plan.recommendation.how_difficult}</div>
+              </div>
+            ) : (
+              <p style={{ margin:0, fontSize:'0.8rem', color:'var(--text-muted)', lineHeight:1.45 }}>
+                Review your study notes, then take a short adaptive quiz to calibrate your spaced revision plan.
               </p>
             )}
-            {msgs.map((m, i) => (
-              <div key={i} style={{alignSelf: m.role==='user' ? 'flex-end' : 'flex-start',maxWidth:'80%'}}>
-                <div style={{padding:'0.6rem 0.9rem',borderRadius:14,fontSize:'0.85rem',lineHeight:1.55,
-                  background: m.role==='user' ? 'linear-gradient(135deg,#7F77DD,#534AB7)' : '#F5F4FE',
-                  color: m.role==='user' ? '#fff' : '#3C3489',
-                  borderTopRightRadius: m.role==='user'?4:14, borderTopLeftRadius: m.role==='user'?14:4,
-                  whiteSpace:'pre-wrap',wordBreak:'break-word'}}>
-                  {m.content}
-                </div>
-              </div>
-            ))}
-            {sending && (
-              <div style={{alignSelf:'flex-start'}}>
-                <div style={{padding:'0.6rem 0.9rem',borderRadius:14,background:'#F5F4FE',display:'flex',gap:5,alignItems:'center'}}>
-                  <span style={{width:6,height:6,borderRadius:'50%',background:'#7F77DD',animation:'bounce 1s infinite'}}/>
-                  <span style={{width:6,height:6,borderRadius:'50%',background:'#7F77DD',animation:'bounce 1s 0.15s infinite'}}/>
-                  <span style={{width:6,height:6,borderRadius:'50%',background:'#7F77DD',animation:'bounce 1s 0.3s infinite'}}/>
-                </div>
-              </div>
-            )}
-            <div ref={chatEnd}/>
-          </div>
-
-          <div style={{padding:'0.8rem 1.2rem',borderTop:'1px solid rgba(127,119,221,0.1)',display:'flex',gap:8}}>
-            <input value={chatInput} onChange={e=>setChatInput(e.target.value)}
-              onKeyDown={e => e.key==='Enter' && !e.shiftKey && (e.preventDefault(), sendChat())}
-              placeholder={`Message the tutor (${MODES.find(m=>m.key===chatMode)?.label})…`}
-              style={{flex:1,padding:'0.6rem 0.9rem',borderRadius:12,border:'1px solid rgba(127,119,221,0.25)',fontFamily:'Sora,sans-serif',fontSize:'0.85rem',outline:'none'}}/>
-            <button onClick={sendChat} disabled={sending || !chatInput.trim()}
-              style={{background:'linear-gradient(135deg,#7F77DD,#534AB7)',color:'#fff',border:'none',borderRadius:12,width:42,height:42,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center'}}>
-              <Send size={16}/>
-            </button>
-          </div>
-        </div>
-      )}
+            <div style={{ display:'flex', flexDirection:'column', gap:8, marginTop:12 }}>
+              <Button size="sm" onClick={() => setTab('quiz')} style={{ width:'100%' }}>
+                <Rocket size={13}/> Start Practice Quiz
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => setTab('explain')} style={{ width:'100%' }}>
+                <MessageCircle size={13}/> Ask AI Tutor
+              </Button>
+            </div>
+          </Card>
+        </aside>
+      </div>
     </div>
   )
 }
@@ -671,57 +977,54 @@ export default function TopicRoomPage() {
 function AssessmentResult({ result, questions, onRestart }) {
   const [showAll, setShowAll] = useState(false)
   const score = result.ai_score ?? result.accuracy
-  const gradeColor = score == null ? '#7F77DD' : score >= 70 ? '#1D9E75' : score >= 40 ? '#EF9F27' : '#D4537E'
+  const gradeColor = score == null ? 'var(--primary)' : score >= 70 ? 'var(--success-deep)' : score >= 40 ? 'var(--warning)' : 'var(--error)'
   const typeEntries = Object.entries(result.type_performance || {})
 
   return (
-    <div style={{maxWidth:720}}>
-      <div style={{...card,textAlign:'center',padding:'1.6rem',marginBottom:14}}>
-        <Award size={36} color={gradeColor} style={{marginBottom:8}}/>
-        <h2 style={{margin:'0 0 4px',color:'#3C3489'}}>
+    <div>
+      <Card style={{ textAlign:'center', padding:'1.6rem', marginBottom:14, background:'linear-gradient(155deg, var(--success-tint), var(--surface) 50%, var(--lavender))' }}>
+        <Award size={38} color={gradeColor} style={{ margin:'0 auto 8px' }}/>
+        <h2 style={{ margin:'0 0 4px', color:'var(--text)' }}>
           {score != null ? `${Math.round(score)}%` : 'Completed'}
           {result.accuracy != null && result.ai_score != null && result.accuracy !== result.ai_score && (
-            <span style={{fontSize:'0.85rem',color:'#8B84B8',fontWeight:500}}> · objective {result.accuracy}%</span>
+            <span style={{ fontSize:'0.85rem', color:'var(--text-muted)', fontWeight:500 }}> · objective {result.accuracy}%</span>
           )}
         </h2>
-        <p style={{color:'#8B84B8',fontSize:'0.82rem',margin:0}}>
+        <p style={{ color:'var(--text-muted)', fontSize:'0.82rem', margin:0 }}>
           {result.correct}/{result.gradable} questions at ≥70% · attempt #{result.attempt_id}
           {result.total_time ? ` · ${Math.round(result.total_time)}s` : ''}
         </p>
         {result.ai_grading_error && (
-          <p style={{color:'#B45309',fontSize:'0.78rem',marginTop:8}}>⚠️ AI grading was unavailable for written answers — those show model answers for self-review.</p>
+          <p style={{ color:'var(--warning)', fontSize:'0.78rem', marginTop:8 }}>AI grading was unavailable for written answers — those show model answers for self-review.</p>
         )}
-      </div>
+      </Card>
 
-      {/* per-type performance */}
       {typeEntries.length > 0 && (
-        <div style={{...card,marginBottom:14}}>
-          <b style={{color:'#3C3489',fontSize:'0.85rem',display:'block',marginBottom:10}}>Performance by question type</b>
-          <div style={{display:'flex',flexWrap:'wrap',gap:8}}>
+        <Card style={{ marginBottom:14 }}>
+          <b style={{ color:'var(--text)', fontSize:'0.86rem', display:'block', marginBottom:10 }}>Performance by question type</b>
+          <div style={{ display:'flex', flexWrap:'wrap', gap:8 }}>
             {typeEntries.map(([t, v]) => (
-              <div key={t} style={{flex:'1 1 120px',padding:'8px 12px',borderRadius:10,background:'#F8F7FF',border:'1px solid rgba(127,119,221,0.12)'}}>
-                <div style={{fontSize:'0.72rem',color:'#8B84B8'}}>{QTYPE_LABEL[t]||t} · {v.count}q</div>
-                <div style={{fontWeight:700,fontSize:'1rem',color: v.avg==null?'#B4ADEC': v.avg>=70?'#1D9E75': v.avg>=40?'#EF9F27':'#D4537E'}}>
+              <div key={t} style={{ flex:'1 1 120px', padding:'10px 12px', borderRadius:12, background:'var(--surface-alt)' }}>
+                <div style={{ fontSize:'0.72rem', color:'var(--text-muted)' }}>{QTYPE_LABEL[t]||t} · {v.count}q</div>
+                <div style={{ fontWeight:700, fontSize:'1.05rem', color: v.avg==null?'var(--icon-muted)': v.avg>=70?'var(--success-deep)': v.avg>=40?'var(--warning)':'var(--error)' }}>
                   {v.avg==null ? '—' : `${Math.round(v.avg)}%`}
                 </div>
               </div>
             ))}
           </div>
-        </div>
+        </Card>
       )}
 
-      {/* recommendations */}
       {(result.recommendations||[]).length > 0 && (
-        <div style={{...card,marginBottom:14,background:'#FBFAFF'}}>
-          <b style={{color:'#3C3489',fontSize:'0.85rem',display:'block',marginBottom:8}}>Recommendations</b>
-          {result.recommendations.map((r,i) => <p key={i} style={{color:'#4A4185',fontSize:'0.83rem',margin:'4px 0'}}>→ {r}</p>)}
-        </div>
+        <Card style={{ marginBottom:14, background:'var(--info-tint)' }}>
+          <b style={{ color:'var(--text)', fontSize:'0.86rem', display:'block', marginBottom:8 }}>Recommendations</b>
+          {result.recommendations.map((r,i) => <p key={i} style={{ color:'var(--text-soft)', fontSize:'0.83rem', margin:'4px 0' }}>→ {r}</p>)}
+        </Card>
       )}
 
-      {/* question review */}
-      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:10}}>
-        <b style={{color:'#3C3489',fontSize:'0.9rem'}}>Answer review</b>
-        <button onClick={() => setShowAll(s => !s)} style={{background:'none',border:'none',color:'#7F77DD',fontWeight:600,cursor:'pointer',fontFamily:'Sora,sans-serif',fontSize:'0.8rem'}}>
+      <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:10 }}>
+        <b style={{ color:'var(--text)', fontSize:'0.92rem' }}>Answer review</b>
+        <button onClick={() => setShowAll(s => !s)} style={{ background:'none', border:'none', color:'var(--primary)', fontWeight:650, cursor:'pointer', fontSize:'0.82rem' }}>
           {showAll ? 'Show incorrect only' : 'Show all'}
         </button>
       </div>
@@ -729,76 +1032,41 @@ function AssessmentResult({ result, questions, onRestart }) {
         const q = questions[r.index]
         const wrong = r.correct === false || (r.score != null && r.score < 70)
         return (
-          <div key={i} style={{...card,marginBottom:10,opacity: wrong ? 1 : 0.75}}>
-            <div style={{display:'flex',gap:8,alignItems:'center',marginBottom:6,flexWrap:'wrap'}}>
-              <span style={{fontSize:'0.68rem',fontWeight:700,color:'#fff',background: r.correct===true?'#1D9E75':r.correct===false?'#D4537E': r.score!=null&&r.score>=70?'#1D9E75':'#7F77DD',padding:'2px 8px',borderRadius:10}}>
-                {r.correct===true?'✓':r.correct===false?'✗': r.score!=null?`${Math.round(r.score)}%`:QTYPE_LABEL[r.type]||r.type}
-              </span>
-              <span style={{fontSize:'0.72rem',color:'#B4ADEC'}}>{QTYPE_LABEL[r.type]||r.type}</span>
-              {r.auto_graded ? <span style={{fontSize:'0.68rem',color:'#6B63A3'}}>auto-graded</span> : <span style={{fontSize:'0.68rem',color:'#7F77DD'}}>AI-evaluated · estimate</span>}
+          <Card key={i} style={{ marginBottom:10, opacity: wrong ? 1 : 0.85 }}>
+            <div style={{ display:'flex', gap:8, alignItems:'center', marginBottom:6, flexWrap:'wrap' }}>
+              <Badge tone={r.correct===true || (r.score!=null&&r.score>=70) ? 'success' : r.correct===false ? 'error' : 'primary'}>
+                {r.correct===true?'Correct':r.correct===false?'Wrong': r.score!=null?`${Math.round(r.score)}%`:QTYPE_LABEL[r.type]||r.type}
+              </Badge>
+              <span style={{ fontSize:'0.72rem', color:'var(--text-faint)' }}>{QTYPE_LABEL[r.type]||r.type}</span>
+              {r.auto_graded ? <span style={{ fontSize:'0.7rem', color:'var(--text-muted)' }}>auto-graded</span> : <span style={{ fontSize:'0.7rem', color:'var(--primary)' }}>AI-evaluated · estimate</span>}
             </div>
-            <p style={{color:'#3C3489',fontWeight:600,fontSize:'0.88rem',margin:'0 0 8px',whiteSpace:'pre-wrap'}}>{q?.question_text}</p>
+            <p style={{ color:'var(--text)', fontWeight:600, fontSize:'0.89rem', margin:'0 0 8px', whiteSpace:'pre-wrap' }}>{q?.question_text}</p>
             {r.user_answer != null && r.user_answer !== '' && (
-              <div style={{fontSize:'0.82rem',color:'#4A4185',background:'#F8F7FF',borderRadius:10,padding:'8px 12px',lineHeight:1.5,marginBottom:6}}>
+              <div style={{ fontSize:'0.82rem', color:'var(--text-soft)', background:'var(--surface-alt)', borderRadius:10, padding:'8px 12px', lineHeight:1.5, marginBottom:6 }}>
                 <b>Your answer:</b> {typeof r.user_answer === 'number' ? (q?.options?.[r.user_answer] ?? r.user_answer) : r.user_answer}
               </div>
             )}
             {r.auto_graded === false && (
-              <div style={{fontSize:'0.82rem',color:'#4A4185',background:'#F0FBF7',borderRadius:10,padding:'10px 12px',lineHeight:1.5}}>
-                {r.feedback && <div style={{marginBottom:6}}><b>AI feedback:</b> {r.feedback}</div>}
-                {r.missing && <div style={{marginBottom:6,color:'#8B5A00'}}><b>Missing:</b> {r.missing}</div>}
+              <div style={{ fontSize:'0.82rem', color:'var(--text-soft)', background:'var(--success-tint)', borderRadius:10, padding:'10px 12px', lineHeight:1.5 }}>
+                {r.feedback && <div style={{ marginBottom:6 }}><b>AI feedback:</b> {r.feedback}</div>}
+                {r.missing && <div style={{ marginBottom:6, color:'var(--warning)' }}><b>Missing:</b> {r.missing}</div>}
                 <div><b>Model answer:</b> {r.model_answer}</div>
-                {r.explanation && <div style={{marginTop:6,opacity:0.85}}><b>Why:</b> {r.explanation}</div>}
+                {r.explanation && <div style={{ marginTop:6, opacity:0.9 }}><b>Why:</b> {r.explanation}</div>}
               </div>
             )}
             {r.auto_graded && r.correct === false && (
-              <div style={{fontSize:'0.8rem',color:'#8B5A00',background:'#FEF3E0',borderRadius:8,padding:'8px 10px'}}>
+              <div style={{ fontSize:'0.81rem', color:'var(--warning)', background:'var(--warning-tint)', borderRadius:10, padding:'8px 10px' }}>
                 <b>Correct: {r.correct_answer ?? (q?.options?.[q?.correct_answer])}</b>{r.explanation ? ` — ${r.explanation}` : ''}
               </div>
             )}
-          </div>
+          </Card>
         )
       })}
       {result.results.length > 0 && (
-        <button onClick={onRestart}
-          style={{background:'#F0EFFE',color:'#534AB7',border:'none',borderRadius:10,padding:'0.6rem 1.2rem',fontWeight:600,cursor:'pointer',fontFamily:'Sora,sans-serif'}}>
-          New Assessment
-        </button>
+        <Button variant="soft" onClick={onRestart} style={{ marginTop:6 }}>New Assessment</Button>
       )}
     </div>
   )
 }
 
-function Stat({ icon: Icon, label, value, color }) {
-  return (
-    <div style={{textAlign:'center',minWidth:64}}>
-      <Icon size={15} color={color} style={{marginBottom:2}}/>
-      <div style={{fontWeight:700,color:'#3C3489',fontSize:'0.95rem'}}>{value}</div>
-      <div style={{fontSize:'0.68rem',color:'#8B84B8'}}>{label}</div>
-    </div>
-  )
-}
-
-function NoteBody({ body }) {
-  const lines = (body || '').split('\n')
-  return (
-    <div style={{fontSize:'0.87rem',color:'#4A4185',lineHeight:1.65,whiteSpace:'pre-wrap'}}>
-      {lines.map((l, i) => {
-        const t = l.trim()
-        if (t.startsWith('#')) return <div key={i} style={{fontWeight:700,color:'#3C3489',fontSize:'1rem',margin:'10px 0 4px'}}>{t.replace(/^#+\s*/,'')}</div>
-        if (t.startsWith('- ') || t.startsWith('* ')) return <div key={i} style={{paddingLeft:14}}>• {renderInline(t.slice(2))}</div>
-        if (/^\d+[\.\)]\s/.test(t)) return <div key={i} style={{paddingLeft:14}}>{renderInline(t)}</div>
-        return <div key={i}>{renderInline(l) || ' '}</div>
-      })}
-    </div>
-  )
-}
-function renderInline(s) {
-  const parts = s.split(/(\*\*[^*]+\*\*|`[^`]+`)/g)
-  return parts.map((p, i) => {
-    if (p.startsWith('**') && p.endsWith('**')) return <b key={i}>{p.slice(2,-2)}</b>
-    if (p.startsWith('`') && p.endsWith('`')) return <code key={i} style={{background:'#EEEDFE',padding:'1px 5px',borderRadius:4,fontSize:'0.82em'}}>{p.slice(1,-1)}</code>
-    return p
-  })
-}
-const sel = { width:'100%', padding:'0.55rem 0.75rem', borderRadius:10, border:'1px solid rgba(127,119,221,0.25)', fontSize:'0.85rem', fontFamily:'Sora,sans-serif', background:'#fff', color:'#3C3489' }
+/* NoteBody replaced by MarkdownMath single-document renderer */

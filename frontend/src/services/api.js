@@ -25,6 +25,7 @@ export const authAPI = {
   completeOnboarding: d => api.post('/auth/onboarding', d),
   updateSubjects: d => api.put('/auth/subjects', d),
   getSubjects: () => api.get('/auth/subjects'),
+  updatePreferences: d => api.put('/auth/preferences', d),
 }
 export const quizAPI = {
   submit: d => api.post('/quiz/submit', d),

@@ -70,6 +70,31 @@ class User(Base):
         default=list,
     )
 
+    learning_goal = Column(
+        String(100),
+        nullable=True,
+    )
+
+    experience_level = Column(
+        String(50),
+        nullable=True,
+    )
+
+    preferred_style = Column(
+        String(50),
+        nullable=True,
+    )
+
+    daily_minutes = Column(
+        Integer,
+        nullable=True,
+    )
+
+    font_size = Column(
+        String(10),
+        nullable=True,
+    )
+
     onboarding_done = Column(
         Boolean,
         default=False,

@@ -70,6 +70,16 @@ class UserResponse(BaseModel):
 
     focus_subjects: List[str] = []
 
+    learning_goal: Optional[str] = None
+
+    experience_level: Optional[str] = None
+
+    preferred_style: Optional[str] = None
+
+    daily_minutes: Optional[int] = None
+
+    font_size: Optional[str] = None
+
     class Config:
         from_attributes = True
 
@@ -79,6 +89,26 @@ UserOut = UserResponse
 
 class OnboardingRequest(BaseModel):
     subjects: List[str] = Field(min_length=1, max_length=8)
+
+    learning_goal: Optional[str] = None
+
+    experience_level: Optional[str] = None
+
+    preferred_style: Optional[str] = None
+
+    daily_minutes: Optional[int] = Field(default=None, ge=5, le=600)
+
+
+class PreferencesRequest(BaseModel):
+    learning_goal: Optional[str] = None
+
+    experience_level: Optional[str] = None
+
+    preferred_style: Optional[str] = None
+
+    daily_minutes: Optional[int] = Field(default=None, ge=5, le=600)
+
+    font_size: Optional[str] = None
 
 
 # =============================================================================

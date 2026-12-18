@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect } from 'react'
+import { createContext, useContext, useState, useEffect, useCallback } from 'react'
 import { authAPI } from '../services/api'
 
 const AuthContext = createContext(null)
@@ -7,12 +7,29 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(true)
 
+  const refreshUser = useCallback(async () => {
+    const token = localStorage.getItem('token')
+    if (!token) return null
+    try {
+      const res = await authAPI.me()
+      setUser(res.data)
+      localStorage.setItem('user', JSON.stringify(res.data))
+      return res.data
+    } catch {
+      return null
+    }
+  }, [])
+
   useEffect(() => {
     const token = localStorage.getItem('token')
     const saved = localStorage.getItem('user')
-    if (token && saved) { try { setUser(JSON.parse(saved)) } catch {} }
-    setLoading(false)
-  }, [])
+    if (token && saved) {
+      try { setUser(JSON.parse(saved)) } catch {}
+      refreshUser().finally(() => setLoading(false))
+    } else {
+      setLoading(false)
+    }
+  }, [refreshUser])
 
   const login = async (email, password) => {
     const res = await authAPI.login({ email, password })
@@ -29,13 +46,23 @@ export function AuthProvider({ children }) {
   const logout = () => {
     localStorage.removeItem('token'); localStorage.removeItem('user'); setUser(null)
   }
-  const updateUser = (data) => {
-    const updated = { ...user, ...data }
-    setUser(updated); localStorage.setItem('user', JSON.stringify(updated))
-  }
+  const updateUser = useCallback((data) => {
+    setUser(prev => {
+      const updated = { ...(prev || {}), ...data }
+      localStorage.setItem('user', JSON.stringify(updated))
+      return updated
+    })
+  }, [])
+
+  const syncSubjects = useCallback(async (subjects) => {
+    const res = await authAPI.updateSubjects({ subjects })
+    setUser(res.data)
+    localStorage.setItem('user', JSON.stringify(res.data))
+    return res.data
+  }, [])
 
   return (
-    <AuthContext.Provider value={{ user, login, register, logout, loading, updateUser }}>
+    <AuthContext.Provider value={{ user, login, register, logout, loading, updateUser, refreshUser, syncSubjects }}>
       {children}
     </AuthContext.Provider>
   )

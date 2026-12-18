@@ -1,21 +1,45 @@
 import { useState, useEffect, useRef } from 'react'
+import { useSearchParams, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { quizAPI, phi3API } from '../services/api'
 import toast from 'react-hot-toast'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Clock, Lightbulb, ChevronRight, Brain, Zap, RotateCcw, Sparkles, CheckCircle, XCircle, Play, Settings } from 'lucide-react'
+import { Card, Button, ProgressRing, Badge } from '../components/ui'
+import { QuizAssistant, AchievementArt, AiSpark } from '../components/illustrations'
+import MarkdownMath from '../components/MarkdownMath'
+import {
+  Clock, Lightbulb, ChevronRight, Zap, Sparkles, CheckCircle, XCircle,
+  BookOpen, Flame, LogOut, Target, Compass,
+} from 'lucide-react'
 
-const DIFF_STYLE = { easy:{bg:'#E1F5EE',color:'#0F6E56'}, medium:{bg:'#FEF3E0',color:'#854F0B'}, hard:{bg:'#FBEAF0',color:'#993556'}, auto:{bg:'#EEEDFE',color:'#534AB7'} }
+const DIFF_STYLE = {
+  easy:   { bg:'var(--success-tint)', color:'var(--success-deep)' },
+  medium: { bg:'var(--warning-tint)', color:'var(--warning)' },
+  hard:   { bg:'var(--error-tint)',   color:'var(--error)' },
+  auto:   { bg:'var(--lavender)',     color:'var(--primary)' },
+}
+const QUIZ_TYPES = [
+  { key:'adaptive_mix', label:'Adaptive Mix' },
+  { key:'conceptual',   label:'Conceptual' },
+  { key:'application',  label:'Application' },
+  { key:'quick_recall', label:'Quick Recall' },
+]
 const LETTERS = ['A','B','C','D']
+const SETUP_INITIAL = { topic:'', subtopic:'', quizType:'adaptive_mix', difficulty:'auto', count:5, showTimer:true }
 
-const SETUP_INITIAL = { topic:'', subtopic:'', difficulty:'auto', count:5 }
+const fieldInput = {
+  width:'100%', padding:'11px 14px', borderRadius:12,
+  border:'1.5px solid var(--border)', fontSize:'0.88rem',
+  fontFamily:'Inter,sans-serif', color:'var(--text)', outline:'none', background:'var(--surface)',
+}
 
 export default function QuizPage() {
-  const { user, updateUser } = useAuth()
-  // ── States ──────────────────────────────────────
-  const [phase, setPhase] = useState('setup')   // setup | generating | quiz | results
+  const { user, updateUser, refreshUser } = useAuth()
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const [phase, setPhase] = useState('setup')   // setup | quiz | results
   const [setup, setSetup] = useState(SETUP_INITIAL)
-  const [session, setSession] = useState(null)   // { session_id, questions, total, topic }
+  const [session, setSession] = useState(null)
   const [qIndex, setQIndex] = useState(0)
   const [selected, setSelected] = useState(null)
   const [answered, setAnswered] = useState(false)
@@ -25,38 +49,43 @@ export default function QuizPage() {
   const [submitting, setSubmitting] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [timer, setTimer] = useState(0)
-  const [sessionResults, setSessionResults] = useState([])  // [{correct, question, selected}]
+  const [sessionResults, setSessionResults] = useState([])
   const [aiStatus, setAiStatus] = useState(null)
   const timerRef = useRef(null)
   const startRef = useRef(Date.now())
 
   useEffect(() => {
+    refreshUser().catch(() => null)
     phi3API.getStatus().then(r => setAiStatus(r.data)).catch(() => {})
-    // Pre-fill from user focus subjects
-    if (user?.focus_subjects?.length > 0) {
-      setSetup(s => ({...s, topic: s.topic || user.focus_subjects[0]}))
+    const qSubj = searchParams.get('subject')
+    if (qSubj) {
+      setSetup(s => ({ ...s, topic: qSubj }))
+    } else if (user?.focus_subjects?.length > 0) {
+      setSetup(s => ({ ...s, topic: s.topic || user.focus_subjects[0] }))
     }
-  }, [])
+  }, [searchParams, refreshUser])
 
-  // Timer
   useEffect(() => {
-    if (phase === 'quiz' && !answered) {
+    if (phase === 'quiz' && !answered && setup.showTimer) {
       timerRef.current = setInterval(() => setTimer(t => t + 1), 1000)
     } else {
       clearInterval(timerRef.current)
     }
     return () => clearInterval(timerRef.current)
-  }, [phase, answered, qIndex])
+  }, [phase, answered, qIndex, setup.showTimer])
 
   const startQuiz = async () => {
-    if (!setup.topic.trim()) { toast.error('Please enter a subject'); return }
+    if (!setup.topic.trim()) { toast.error('Please enter or select a subject'); return }
     setGenerating(true)
+    const typeLabel = QUIZ_TYPES.find(t => t.key === setup.quizType)?.label
+    const combinedSubtopic = setup.subtopic.trim()
+      || (setup.quizType !== 'adaptive_mix' ? `${typeLabel} focus` : '')
     try {
       const res = await phi3API.generate({
         topic: setup.topic.trim(),
-        subtopic: setup.subtopic.trim(),
+        subtopic: combinedSubtopic,
         difficulty: setup.difficulty,
-        count: Number(setup.count)
+        count: Number(setup.count),
       })
       if (!res.data.questions?.length) throw new Error('No questions returned')
       setSession(res.data)
@@ -66,7 +95,7 @@ export default function QuizPage() {
       setHintShown(false); setTimer(0)
       startRef.current = Date.now()
       setPhase('quiz')
-      toast.success(`✅ ${res.data.questions.length} questions loaded!`)
+      toast.success(`${res.data.questions.length} questions ready!`)
     } catch (err) {
       const msg = err.response?.data?.detail || err.message || 'Failed to generate quiz'
       toast.error(msg)
@@ -85,23 +114,22 @@ export default function QuizPage() {
         selected_answer: selected,
         response_time: responseTime,
         confidence,
-        hint_used: hintShown
+        hint_used: hintShown,
       })
       setResult(res.data)
       setAnswered(true)
       setSessionResults(prev => [...prev, { correct: res.data.correct, q, selected, result: res.data }])
-      // Prefer authoritative user values from the server when available
       if (res.data.user) {
-        try { updateUser(res.data.user) } catch (e) {}
+        try { updateUser(res.data.user) } catch {}
         if (res.data.correct) toast.success(`+${res.data.xp_earned || 0} XP`, { duration: 1200 })
       } else {
         const earned = res.data.xp_earned || 0
         if (earned) {
           try {
             const newXp = (user?.xp || 0) + earned
-            const newLevel = Math.floor(newXp / 100) + 1
+            const newLevel = Math.floor(newXp / 500) + 1
             updateUser({ xp: newXp, level: newLevel })
-          } catch (e) {}
+          } catch {}
         }
         if (res.data.correct) toast.success(`+${earned} XP`, { duration: 1200 })
       }
@@ -124,7 +152,7 @@ export default function QuizPage() {
   const resetSetup = () => {
     setPhase('setup')
     setSession(null); setQIndex(0); setSessionResults([])
-    setSetup(s => ({...s, topic: user?.focus_subjects?.[0] || '', subtopic:''}))
+    setSetup(s => ({ ...s, topic: user?.focus_subjects?.[0] || '', subtopic: '' }))
   }
 
   const formatTime = s => `${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`
@@ -132,54 +160,58 @@ export default function QuizPage() {
   // ── SETUP PHASE ──────────────────────────────────
   if (phase === 'setup') {
     return (
-      <div style={{maxWidth:560,margin:'0 auto'}}>
-        <motion.div initial={{opacity:0,y:10}} animate={{opacity:1,y:0}}>
-          <div style={{marginBottom:'1.5rem'}}>
-            <h1 style={{fontSize:'1.55rem',fontWeight:700,color:'#1a1440',display:'flex',alignItems:'center',gap:10}}>
-              <Brain size={22} color="#534AB7"/> Generate Your Quiz
-            </h1>
-            <p style={{color:'#6B63A3',fontSize:'0.88rem',marginTop:4}}>Enter any subject — AI will create personalised questions just for you</p>
+      <div style={{ maxWidth:740, margin:'0 auto' }}>
+        <motion.div initial={{ opacity:0, y:10 }} animate={{ opacity:1, y:0 }}>
+          <div className="soft-card" style={{
+            display:'grid', gridTemplateColumns:'auto minmax(0,1fr)', gap:18, alignItems:'center',
+            padding:'1.25rem 1.5rem', marginBottom:'1.25rem',
+            background:'linear-gradient(120deg, var(--lavender) 0%, var(--info-tint) 100%)',
+          }}>
+            <QuizAssistant width={132} height={108}/>
+            <div>
+              <Badge tone="lavender" style={{ marginBottom:6 }}>Adaptive Assessment</Badge>
+              <h1 style={{ fontSize:'1.6rem', fontWeight:800, color:'var(--text)', fontFamily:"'Plus Jakarta Sans',sans-serif", margin:0 }}>AI Quiz</h1>
+              <p style={{ color:'var(--text-muted)', fontSize:'0.88rem', margin:'4px 0 0', lineHeight:1.5 }}>
+                Configure your session below. Questions adapt to your mastery so you stay challenged without burnout.
+              </p>
+            </div>
           </div>
 
-          {/* AI Status Banner */}
           {aiStatus && (
             <div style={{
-              padding:'10px 14px', borderRadius:10, marginBottom:'1.5rem',
-              fontSize:'0.78rem', display:'flex', gap:8, alignItems:'flex-start',
-              background: aiStatus.available ? 'linear-gradient(90deg,#E1F5EE,#F0EFFE)' : '#FEF3E0',
-              border: `1px solid ${aiStatus.available ? '#9FE1CB' : '#FFCC80'}`,
-              color: aiStatus.available ? '#0F6E56' : '#854F0B'
+              padding:'10px 14px', borderRadius:14, marginBottom:'1.1rem',
+              fontSize:'0.79rem', display:'flex', gap:8, alignItems:'center',
+              background: aiStatus.available ? 'var(--success-tint)' : 'var(--warning-tint)',
+              border: `1px solid ${aiStatus.available ? 'var(--success-soft)' : 'var(--warning-soft)'}`,
+              color: aiStatus.available ? 'var(--success-deep)' : 'var(--warning)',
             }}>
-              <Sparkles size={14} style={{flexShrink:0,marginTop:1}}/>
+              <Sparkles size={14} style={{ flexShrink:0 }}/>
               <div>
-                {aiStatus.available ? (
-                  <strong>✅ AI Ready — Question generator available</strong>
-                ) : (
-                  <>
-                    <strong>⚠️ AI Token Not Configured — Template questions in use</strong>
-                    <div style={{marginTop:5,fontSize:'0.72rem',lineHeight:1.6}}>
-                      To enable real AI questions: add <code style={{background:'#FAEEDA',padding:'1px 5px',borderRadius:3}}>HF_API_TOKEN=hf_...</code> to <code style={{background:'#FAEEDA',padding:'1px 5px',borderRadius:3}}>backend/.env</code>
-                      <br/>Get a free token at <strong>huggingface.co/settings/tokens</strong>
-                    </div>
-                  </>
-                )}
+                {aiStatus.available
+                  ? <strong>AI Question Generator Ready</strong>
+                  : <span><strong>Template mode active</strong> — configure an AI key in backend/.env for dynamic AI generation.</span>}
               </div>
             </div>
           )}
 
-          <div style={{background:'#fff',borderRadius:16,padding:'1.8rem',boxShadow:'0 4px 24px rgba(83,74,183,0.10)',border:'1px solid rgba(127,119,221,0.09)'}}>
-            {/* Subject */}
-            <div style={{marginBottom:'1rem'}}>
-              <label style={{display:'block',fontSize:'0.8rem',fontWeight:600,color:'#6B63A3',marginBottom:6}}>Subject *</label>
+          <Card style={{ padding:'1.6rem', background:'linear-gradient(180deg, var(--lavender), var(--surface) 38%)' }}>
+            {/* Subject selector */}
+            <div style={{ marginBottom:'1.1rem' }}>
+              <label style={{ display:'block', fontSize:'0.8rem', fontWeight:650, color:'var(--text-muted)', marginBottom:6 }}>Subject</label>
               <input value={setup.topic} onChange={e=>setSetup(s=>({...s,topic:e.target.value}))}
-                placeholder="e.g. Mathematics, Organic Chemistry, World History..."
-                style={{width:'100%',padding:'10px 14px',borderRadius:10,border:'1.5px solid rgba(127,119,221,0.2)',fontSize:'0.88rem',fontFamily:'Sora,sans-serif',color:'#1a1440',outline:'none'}}/>
-              {/* Quick-pick from focus subjects */}
+                placeholder="e.g. Mathematics, Computer Science, Biology..."
+                style={fieldInput}/>
               {user?.focus_subjects?.length > 0 && (
-                <div style={{display:'flex',flexWrap:'wrap',gap:5,marginTop:7}}>
+                <div style={{ display:'flex', flexWrap:'wrap', gap:6, marginTop:8 }}>
                   {user.focus_subjects.map(s => (
                     <button key={s} onClick={()=>setSetup(p=>({...p,topic:s}))}
-                      style={{padding:'3px 10px',borderRadius:14,border:`1px solid ${setup.topic===s?'#534AB7':'rgba(127,119,221,0.2)'}`,background:setup.topic===s?'#EEEDFE':'none',color:setup.topic===s?'#534AB7':'#9D97C8',fontSize:'0.72rem',cursor:'pointer',fontFamily:'Sora,sans-serif'}}>
+                      style={{
+                        padding:'4px 12px', borderRadius:999,
+                        border:`1px solid ${setup.topic===s ? 'var(--primary)' : 'var(--border)'}`,
+                        background: setup.topic===s ? 'var(--lavender)' : 'var(--surface)',
+                        color: setup.topic===s ? 'var(--primary)' : 'var(--text-muted)',
+                        fontSize:'0.74rem', fontWeight: setup.topic===s ? 700 : 500, cursor:'pointer',
+                      }}>
                       {s}
                     </button>
                   ))}
@@ -187,33 +219,68 @@ export default function QuizPage() {
               )}
             </div>
 
-            {/* Subtopic */}
-            <div style={{marginBottom:'1rem'}}>
-              <label style={{display:'block',fontSize:'0.8rem',fontWeight:600,color:'#6B63A3',marginBottom:6}}>Subtopic <span style={{fontWeight:400,opacity:0.7}}>(optional)</span></label>
+            {/* Topic selector */}
+            <div style={{ marginBottom:'1.1rem' }}>
+              <label style={{ display:'block', fontSize:'0.8rem', fontWeight:650, color:'var(--text-muted)', marginBottom:6 }}>Topic (optional)</label>
               <input value={setup.subtopic} onChange={e=>setSetup(s=>({...s,subtopic:e.target.value}))}
-                placeholder="e.g. Quadratic Equations, French Revolution, Photosynthesis..."
-                style={{width:'100%',padding:'10px 14px',borderRadius:10,border:'1.5px solid rgba(127,119,221,0.2)',fontSize:'0.88rem',fontFamily:'Sora,sans-serif',color:'#1a1440',outline:'none'}}/>
+                placeholder="e.g. Dynamic Programming, Quadratic Equations, Cell Division..."
+                style={fieldInput}/>
             </div>
 
-            {/* Difficulty + Count row */}
-            <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12,marginBottom:'1.5rem'}}>
+            {/* Quiz Type */}
+            <div style={{ marginBottom:'1.15rem' }}>
+              <label style={{ display:'block', fontSize:'0.8rem', fontWeight:650, color:'var(--text-muted)', marginBottom:6 }}>Quiz type</label>
+              <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(120px, 1fr))', gap:8 }}>
+                {QUIZ_TYPES.map(qt => {
+                  const active = setup.quizType === qt.key
+                  return (
+                    <button key={qt.key} onClick={() => setSetup(s => ({ ...s, quizType: qt.key }))}
+                      style={{
+                        padding:'9px 10px', borderRadius:12, cursor:'pointer', fontSize:'0.8rem',
+                        border:`1.5px solid ${active ? 'var(--primary)' : 'var(--border)'}`,
+                        background: active ? 'var(--lavender)' : 'var(--surface)',
+                        color: active ? 'var(--primary)' : 'var(--text-muted)',
+                        fontWeight: active ? 700 : 500,
+                      }}>
+                      {qt.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* Difficulty + Questions */}
+            <div className="grid-2-eq" style={{ marginBottom:'1.2rem' }}>
               <div>
-                <label style={{display:'block',fontSize:'0.8rem',fontWeight:600,color:'#6B63A3',marginBottom:6}}>Difficulty</label>
-                <div style={{display:'flex',gap:6}}>
+                <label style={{ display:'block', fontSize:'0.8rem', fontWeight:650, color:'var(--text-muted)', marginBottom:6 }}>Difficulty</label>
+                <div style={{ display:'flex', gap:6 }}>
                   {['auto','easy','medium','hard'].map(d => (
                     <button key={d} onClick={()=>setSetup(s=>({...s,difficulty:d}))}
-                      style={{flex:1,padding:'8px 4px',borderRadius:8,border:`1.5px solid ${setup.difficulty===d?DIFF_STYLE[d].color:'rgba(127,119,221,0.2)'}`,background:setup.difficulty===d?DIFF_STYLE[d].bg:'none',color:setup.difficulty===d?DIFF_STYLE[d].color:'#6B63A3',fontSize:'0.72rem',fontWeight:setup.difficulty===d?600:400,cursor:'pointer',fontFamily:'Sora,sans-serif',textTransform:'capitalize',whiteSpace:'nowrap'}}>
-                      {d==='auto'?'Auto':d}
+                      style={{
+                        flex:1, padding:'9px 4px', borderRadius:12,
+                        border:`1.5px solid ${setup.difficulty===d ? DIFF_STYLE[d].color : 'var(--border)'}`,
+                        background: setup.difficulty===d ? DIFF_STYLE[d].bg : 'var(--surface)',
+                        color: setup.difficulty===d ? DIFF_STYLE[d].color : 'var(--text-muted)',
+                        fontSize:'0.74rem', fontWeight: setup.difficulty===d ? 700 : 500,
+                        cursor:'pointer', textTransform:'capitalize', whiteSpace:'nowrap',
+                      }}>
+                      {d==='auto' ? 'Adaptive' : d}
                     </button>
                   ))}
                 </div>
               </div>
               <div>
-                <label style={{display:'block',fontSize:'0.8rem',fontWeight:600,color:'#6B63A3',marginBottom:6}}>Questions</label>
-                <div style={{display:'flex',gap:6}}>
-                  {[5,10,20].map(n => (
+                <label style={{ display:'block', fontSize:'0.8rem', fontWeight:650, color:'var(--text-muted)', marginBottom:6 }}>Number of questions</label>
+                <div style={{ display:'flex', gap:6 }}>
+                  {[5,10,15,20].map(n => (
                     <button key={n} onClick={()=>setSetup(s=>({...s,count:n}))}
-                      style={{flex:1,padding:'8px 4px',borderRadius:8,border:`1.5px solid ${setup.count===n?'#534AB7':'rgba(127,119,221,0.2)'}`,background:setup.count===n?'#EEEDFE':'none',color:setup.count===n?'#534AB7':'#6B63A3',fontSize:'0.82rem',fontWeight:setup.count===n?600:400,cursor:'pointer',fontFamily:'Sora,sans-serif'}}>
+                      style={{
+                        flex:1, padding:'9px 4px', borderRadius:12,
+                        border:`1.5px solid ${setup.count===n ? 'var(--primary)' : 'var(--border)'}`,
+                        background: setup.count===n ? 'var(--lavender)' : 'var(--surface)',
+                        color: setup.count===n ? 'var(--primary)' : 'var(--text-muted)',
+                        fontSize:'0.82rem', fontWeight: setup.count===n ? 700 : 500, cursor:'pointer',
+                      }}>
                       {n}
                     </button>
                   ))}
@@ -221,22 +288,33 @@ export default function QuizPage() {
               </div>
             </div>
 
-            <button onClick={startQuiz} disabled={generating||!setup.topic.trim()} style={{width:'100%',padding:'12px',background:!setup.topic.trim()?'#EEEDFE':'linear-gradient(135deg,#7F77DD,#534AB7)',color:!setup.topic.trim()?'#9D97C8':'#fff',border:'none',borderRadius:10,fontSize:'0.92rem',fontWeight:600,cursor:!setup.topic.trim()?'not-allowed':'pointer',fontFamily:'Sora,sans-serif',display:'flex',alignItems:'center',justifyContent:'center',gap:8,transition:'all 0.2s'}}>
+            {/* Adaptive indicator & optional timer */}
+            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:12, flexWrap:'wrap', padding:'10px 14px', borderRadius:14, background:'var(--info-tint)', marginBottom:'1.25rem' }}>
+              <div style={{ display:'flex', alignItems:'center', gap:8, fontSize:'0.8rem', color:'var(--info-deep, #2E6FA8)', fontWeight:650 }}>
+                <AiSpark width={28} height={28}/>
+                Adaptive difficulty {setup.difficulty === 'auto' ? 'automatically calibrates to your accuracy' : `fixed to ${setup.difficulty}`}
+              </div>
+              <label style={{ display:'inline-flex', alignItems:'center', gap:6, fontSize:'0.78rem', color:'var(--text-soft)', cursor:'pointer', fontWeight:600 }}>
+                <input type="checkbox" checked={setup.showTimer} onChange={e => setSetup(s => ({ ...s, showTimer: e.target.checked }))} style={{ accentColor:'var(--primary)' }}/>
+                Show timer
+              </label>
+            </div>
+
+            <Button onClick={startQuiz} disabled={generating || !setup.topic.trim()} size="lg" style={{ width:'100%' }}>
               {generating ? (
-                <><div style={{width:16,height:16,border:'2px solid rgba(255,255,255,0.3)',borderTopColor:'#fff',borderRadius:'50%',animation:'spin 0.8s linear infinite'}}/> Generating {setup.count} questions…</>
+                <><div style={{ width:16, height:16, border:'2px solid rgba(255,255,255,0.35)', borderTopColor:'#fff', borderRadius:'50%', animation:'spin 0.8s linear infinite' }}/> Generating {setup.count} questions…</>
               ) : (
-                <><Sparkles size={16}/> Generate & Start Quiz</>
+                <><Sparkles size={16}/> Start Quiz</>
               )}
-            </button>
+            </Button>
 
             {generating && (
-              <div style={{marginTop:10,background:'#EEEDFE',borderRadius:8,padding:'8px 14px',fontSize:'0.75rem',color:'#534AB7',textAlign:'center'}}>
-                ⏳ AI is generating {setup.count} unique {setup.difficulty==='auto'?'adaptive':setup.difficulty} {setup.topic} questions… (10–60 seconds)
+              <div style={{ marginTop:10, background:'var(--lavender)', borderRadius:10, padding:'9px 14px', fontSize:'0.76rem', color:'var(--primary)', textAlign:'center' }}>
+                Preparing {setup.count} unique {setup.difficulty==='auto'?'adaptive':setup.difficulty} {setup.topic} questions…
               </div>
             )}
-          </div>
+          </Card>
         </motion.div>
-        <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
       </div>
     )
   }
@@ -244,39 +322,78 @@ export default function QuizPage() {
   // ── RESULTS PHASE ──────────────────────────────────
   if (phase === 'results') {
     const score = sessionResults.filter(r=>r.correct).length
-    const pct = Math.round(score / sessionResults.length * 100)
+    const pct = Math.round(score / Math.max(1, sessionResults.length) * 100)
+    const xpEarned = sessionResults.reduce((a,r)=>a+(r.result?.xp_earned||0),0)
+    const strong = [...new Set(sessionResults.filter(r=>r.correct).map(r => r.q.subtopic || r.q.topic).filter(Boolean))]
+    const weak = [...new Set(sessionResults.filter(r=>!r.correct).map(r => r.q.subtopic || r.q.topic).filter(Boolean))]
+    const masteryDelta = pct >= 75 ? '+Mastery boosted' : pct >= 50 ? 'Steady progress' : 'Needs revision'
+
     return (
-      <div style={{maxWidth:560,margin:'0 auto'}}>
-        <motion.div initial={{opacity:0,scale:0.95}} animate={{opacity:1,scale:1}}>
-          <div style={{background:'linear-gradient(135deg,#3C3489,#534AB7,#7F77DD)',borderRadius:20,padding:'2rem',color:'#fff',textAlign:'center',marginBottom:'1.5rem'}}>
-            <div style={{fontSize:'3rem',marginBottom:'0.5rem'}}>{pct>=80?'🏆':pct>=60?'⭐':'📚'}</div>
-            <div style={{fontSize:'1.6rem',fontWeight:700}}>Quiz Complete!</div>
-            <div style={{fontSize:'1rem',opacity:0.85,marginTop:4}}>{session?.topic}{session?.subtopic?` — ${session.subtopic}`:''} · {session?.difficulty}</div>
-            <div style={{fontSize:'2.8rem',fontWeight:700,margin:'1rem 0'}}>{score}/{sessionResults.length}</div>
-            <div style={{fontSize:'1rem',opacity:0.75}}>{pct}% accuracy · {sessionResults.reduce((a,r)=>a+(r.result?.xp_earned||0),0)} XP earned</div>
-          </div>
-          {/* Per-question breakdown */}
-          <div style={{background:'#fff',borderRadius:16,padding:'1.3rem',boxShadow:'0 2px 16px rgba(83,74,183,0.1)',border:'1px solid rgba(127,119,221,0.09)',marginBottom:'1rem'}}>
-            <div style={{fontSize:'0.85rem',fontWeight:600,color:'#1a1440',marginBottom:'1rem'}}>Question Breakdown</div>
-            {sessionResults.map((r,i)=>(
-              <div key={i} style={{display:'flex',gap:10,padding:'8px 0',borderBottom:'1px solid #F0EFFE'}}>
-                <div style={{width:22,height:22,borderRadius:'50%',background:r.correct?'#1D9E75':'#D4537E',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>
-                  {r.correct?<CheckCircle size={13} color="#fff"/>:<XCircle size={13} color="#fff"/>}
+      <div style={{ maxWidth:720, margin:'0 auto' }}>
+        <motion.div initial={{ opacity:0, scale:0.98 }} animate={{ opacity:1, scale:1 }}>
+          <Card style={{ padding:'1.8rem', textAlign:'center', marginBottom:'1.15rem', background:'linear-gradient(155deg, var(--success-tint), var(--surface) 48%, var(--lavender))' }}>
+            <AchievementArt width={148} height={126}/>
+            <h1 style={{ fontSize:'1.5rem', fontWeight:800, fontFamily:"'Plus Jakarta Sans',sans-serif", margin:'4px 0 0' }}>
+              {pct>=70 ? 'Strong session!' : 'Quiz complete'}
+            </h1>
+            <div style={{ fontSize:'0.88rem', color:'var(--text-muted)', marginTop:4 }}>{session?.topic}{session?.subtopic ? ` — ${session.subtopic}` : ''}</div>
+
+            <div style={{ display:'flex', alignItems:'center', justifyContent:'center', gap:28, margin:'1.25rem 0', flexWrap:'wrap' }}>
+              <ProgressRing value={pct} size={112} stroke={10} color="var(--success)" track="var(--success-tint)">
+                <span style={{ fontSize:'1.55rem', fontWeight:800, color:'var(--text)' }}>{pct}%</span>
+              </ProgressRing>
+              <div style={{ textAlign:'left', display:'flex', flexDirection:'column', gap:5 }}>
+                <div style={{ fontSize:'0.78rem', color:'var(--text-muted)' }}>Accuracy score</div>
+                <div style={{ fontSize:'1.35rem', fontWeight:800 }}>{score}/{sessionResults.length} correct</div>
+                <div style={{ display:'flex', gap:8, flexWrap:'wrap', alignItems:'center' }}>
+                  <Badge tone="warning" style={{ background:'#FFF8E1', color:'#A86A00' }}>+{xpEarned} XP</Badge>
+                  <Badge tone={pct >= 70 ? 'success' : 'primary'}>{masteryDelta}</Badge>
                 </div>
-                <div style={{flex:1,minWidth:0}}>
-                  <div style={{fontSize:'0.78rem',color:'#1a1440',lineHeight:1.4}}>{r.q.question_text.slice(0,80)}…</div>
-                  {!r.correct && <div style={{fontSize:'0.7rem',color:'#9D97C8',marginTop:2}}>Correct: {r.q.options[r.q.correct_answer]}</div>}
+              </div>
+            </div>
+
+            <div className="grid-2-eq" style={{ textAlign:'left', marginBottom:12 }}>
+              <div style={{ background:'var(--success-tint)', borderRadius:14, padding:'12px 14px' }}>
+                <div style={{ fontSize:'0.73rem', fontWeight:700, color:'var(--success-deep)' }}>Strong topics</div>
+                <div style={{ fontSize:'0.84rem', marginTop:4, color:'var(--text)' }}>{strong.length ? strong.join(', ') : 'Keep practicing to build strong concepts'}</div>
+              </div>
+              <div style={{ background:'var(--warning-tint)', borderRadius:14, padding:'12px 14px' }}>
+                <div style={{ fontSize:'0.73rem', fontWeight:700, color:'var(--warning)' }}>Topics to review</div>
+                <div style={{ fontSize:'0.84rem', marginTop:4, color:'var(--text)' }}>{weak.length ? weak.join(', ') : 'No weak spots in this quiz'}</div>
+              </div>
+            </div>
+
+            <div style={{ background:'var(--lavender)', borderRadius:14, padding:'12px 14px', textAlign:'left', display:'flex', alignItems:'center', justifyContent:'space-between', gap:12, flexWrap:'wrap' }}>
+              <div>
+                <div style={{ fontSize:'0.73rem', fontWeight:700, color:'var(--primary)' }}>Recommended next step</div>
+                <div style={{ fontSize:'0.84rem', color:'var(--text-soft)', marginTop:2 }}>
+                  {weak.length
+                    ? `Open Study Rooms to revisit ${weak[0]}, then retry a targeted quiz.`
+                    : `Great retention! Step up difficulty or explore a new topic in ${session?.topic}.`}
+                </div>
+              </div>
+              <Button size="sm" variant="secondary" onClick={() => navigate('/rooms')}><BookOpen size={14}/> Study Rooms</Button>
+            </div>
+          </Card>
+
+          <Card style={{ marginBottom:'1rem' }}>
+            <div style={{ fontSize:'0.9rem', fontWeight:700, color:'var(--text)', marginBottom:'0.85rem' }}>Question Breakdown</div>
+            {sessionResults.map((r,i)=>(
+              <div key={i} style={{ display:'flex', gap:10, padding:'10px 0', borderBottom: i === sessionResults.length - 1 ? 'none' : '1px solid var(--border)' }}>
+                <div style={{ width:24, height:24, borderRadius:'50%', background:r.correct?'var(--success)':'var(--error)', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0 }}>
+                  {r.correct ? <CheckCircle size={14} color="#fff"/> : <XCircle size={14} color="#fff"/>}
+                </div>
+                <div style={{ flex:1, minWidth:0 }}>
+                  <div style={{ fontSize:'0.82rem', color:'var(--text)', lineHeight:1.45 }}>{r.q.question_text}</div>
+                  {!r.correct && <div style={{ fontSize:'0.75rem', color:'var(--success-deep)', marginTop:3, fontWeight:600 }}>Correct answer: {r.q.options[r.q.correct_answer]}</div>}
                 </div>
               </div>
             ))}
-          </div>
-          <div style={{display:'flex',gap:10}}>
-            <button onClick={resetSetup} style={{flex:1,padding:'11px',background:'linear-gradient(135deg,#7F77DD,#534AB7)',color:'#fff',border:'none',borderRadius:10,fontSize:'0.88rem',fontWeight:600,cursor:'pointer',fontFamily:'Sora,sans-serif'}}>
-              New Quiz
-            </button>
-            <button onClick={()=>{setPhase('setup');setSetup(s=>({...s,topic:session?.topic||s.topic}))}} style={{flex:1,padding:'11px',background:'none',border:'1.5px solid rgba(127,119,221,0.3)',color:'#534AB7',borderRadius:10,fontSize:'0.88rem',fontWeight:600,cursor:'pointer',fontFamily:'Sora,sans-serif'}}>
-              Retry Same Topic
-            </button>
+          </Card>
+
+          <div style={{ display:'flex', gap:10, flexWrap:'wrap' }}>
+            <Button onClick={resetSetup} style={{ flex:1 }}>New Quiz</Button>
+            <Button variant="secondary" onClick={()=>{setPhase('setup');setSetup(s=>({...s,topic:session?.topic||s.topic}))}} style={{ flex:1 }}>Retry Same Topic</Button>
           </div>
         </motion.div>
       </div>
@@ -287,134 +404,197 @@ export default function QuizPage() {
   const q = session.questions[qIndex]
   const ds = DIFF_STYLE[q.difficulty] || DIFF_STYLE.medium
   const progress = ((qIndex + (answered ? 1 : 0)) / session.questions.length) * 100
+  const conceptEvaluated = q.subtopic || q.tags?.[0] || q.topic || session.topic
 
   return (
-    <div style={{maxWidth:620,margin:'0 auto'}}>
-      {/* Quiz header */}
-      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:'0.8rem'}}>
-        <div>
-          <h2 style={{fontWeight:700,fontSize:'1rem',color:'#1a1440'}}>{session.topic}{session.subtopic?` — ${session.subtopic}`:''}</h2>
-          <p style={{fontSize:'0.75rem',color:'#6B63A3',marginTop:2}}>Question {qIndex+1} of {session.questions.length}</p>
+    <div className="quiz-layout">
+      <div>
+        {/* Quiz top bar */}
+        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'0.8rem', gap:10, flexWrap:'wrap' }}>
+          <div>
+            <h1 style={{ fontWeight:800, fontSize:'1.15rem', color:'var(--text)', margin:0 }}>{session.topic}{session.subtopic ? ` — ${session.subtopic}` : ''}</h1>
+            <p style={{ fontSize:'0.78rem', color:'var(--text-muted)', margin:'2px 0 0' }}>Question {qIndex+1} of {session.questions.length}</p>
+          </div>
+          <div style={{ display:'flex', alignItems:'center', gap:8 }}>
+            <span style={{ padding:'4px 12px', borderRadius:999, fontSize:'0.73rem', fontWeight:700, background:ds.bg, color:ds.color, textTransform:'capitalize' }}>{q.difficulty}</span>
+            <Button size="sm" variant="secondary" onClick={resetSetup}>
+              <LogOut size={13}/> Exit Quiz
+            </Button>
+          </div>
         </div>
-        <div style={{display:'flex',alignItems:'center',gap:8}}>
-          <span style={{padding:'3px 12px',borderRadius:16,fontSize:'0.72rem',fontWeight:600,background:ds.bg,color:ds.color}}>{q.difficulty}</span>
-          <button onClick={resetSetup} style={{background:'none',border:'1.5px solid rgba(127,119,221,0.2)',borderRadius:8,padding:'5px 10px',cursor:'pointer',color:'#9D97C8',display:'flex',alignItems:'center',gap:4,fontSize:'0.72rem',fontFamily:'Sora,sans-serif'}}>
-            <Settings size={12}/> Setup
-          </button>
-        </div>
-      </div>
 
-      {/* Progress bar */}
-      <div style={{height:5,background:'#EEEDFE',borderRadius:3,marginBottom:'1rem',overflow:'hidden'}}>
-        <div style={{width:`${progress}%`,height:'100%',background:'linear-gradient(90deg,#7F77DD,#534AB7)',borderRadius:3,transition:'width 0.4s ease'}}/>
-      </div>
-
-      {/* Timer row */}
-      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:'0.8rem'}}>
-        <div style={{display:'flex',alignItems:'center',gap:5,fontSize:'0.82rem',fontWeight:600,color:timer>(q.estimated_time||30)?'#D4537E':'#6B63A3'}}>
-          <Clock size={14}/> {formatTime(timer)}
+        {/* Progress bar */}
+        <div style={{ height:6, background:'var(--surface-alt)', borderRadius:99, marginBottom:'0.9rem', overflow:'hidden' }}>
+          <div style={{ width:`${progress}%`, height:'100%', background:'linear-gradient(90deg,var(--primary),var(--secondary))', borderRadius:99, transition:'width 0.4s ease' }}/>
         </div>
-        <div style={{display:'flex',gap:6}}>
-          {session.questions.map((_,i)=>(
-            <div key={i} style={{width:8,height:8,borderRadius:'50%',background:
-              i<qIndex?(sessionResults[i]?.correct?'#1D9E75':'#D4537E'):
-              i===qIndex?'#7F77DD':'#EEEDFE'}}/>
-          ))}
-        </div>
-      </div>
 
-      <AnimatePresence mode="wait">
-        <motion.div key={qIndex} initial={{opacity:0,x:20}} animate={{opacity:1,x:0}} exit={{opacity:0,x:-20}} transition={{duration:0.2}}>
-          {/* Question card */}
-          <div style={{background:'#fff',borderRadius:16,padding:'1.6rem',boxShadow:'0 4px 24px rgba(83,74,183,0.10)',border:'1px solid rgba(127,119,221,0.09)',marginBottom:'1rem'}}>
-            <div style={{fontSize:'0.7rem',fontWeight:600,color:'#9D97C8',marginBottom:8,textTransform:'uppercase',letterSpacing:'0.05em'}}>Question {qIndex+1}</div>
-            <div style={{fontSize:'1rem',fontWeight:500,color:'#1a1440',lineHeight:1.65}}>{q.question_text}</div>
-            {q.ai_generated && (
-              <div style={{display:'inline-flex',alignItems:'center',gap:4,background:'#EEEDFE',borderRadius:6,padding:'2px 8px',fontSize:'0.65rem',fontWeight:600,color:'#534AB7',marginTop:10}}>
-                <Zap size={9}/> AI Generated
+        {/* Optional timer + step dots */}
+        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'0.9rem' }}>
+          {setup.showTimer ? (
+            <div style={{ display:'flex', alignItems:'center', gap:5, fontSize:'0.82rem', fontWeight:650, color: timer > (q.estimated_time||30) ? 'var(--error)' : 'var(--text-muted)' }}>
+              <Clock size={14}/> {formatTime(timer)}
+            </div>
+          ) : <div/>}
+          <div style={{ display:'flex', gap:6 }}>
+            {session.questions.map((_,i)=>(
+              <div key={i} style={{ width:9, height:9, borderRadius:'50%', background:
+                i<qIndex ? (sessionResults[i]?.correct ? 'var(--success)' : 'var(--error)') :
+                i===qIndex ? 'var(--primary)' : 'var(--surface-alt)' }}/>
+            ))}
+          </div>
+        </div>
+
+        <AnimatePresence mode="wait">
+          <motion.div key={qIndex} initial={{ opacity:0, x:18 }} animate={{ opacity:1, x:0 }} exit={{ opacity:0, x:-18 }} transition={{ duration:0.18 }}>
+            {/* Question card */}
+            <Card style={{ padding:'1.6rem', marginBottom:'1rem' }}>
+              <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:10 }}>
+                <span style={{ fontSize:'0.72rem', fontWeight:700, color:'var(--primary)', textTransform:'uppercase', letterSpacing:'0.05em' }}>Question {qIndex+1}</span>
+                {q.ai_generated && (
+                  <Badge tone="lavender"><Zap size={10}/> AI Generated</Badge>
+                )}
+              </div>
+              <div style={{ fontSize:'1.03rem', fontWeight:550, color:'var(--text)', lineHeight:1.65 }}>{q.question_text}</div>
+            </Card>
+
+            {/* Answer option cards */}
+            <div style={{ display:'flex', flexDirection:'column', gap:10, marginBottom:'1rem' }}>
+              {q.options?.map((opt,i)=>{
+                let bg='var(--surface)', border='var(--border)', color='var(--text)'
+                let badgeBg='var(--surface-alt)', badgeColor='var(--text-muted)'
+                if (answered) {
+                  if (i===q.correct_answer) {
+                    bg='var(--success-tint)'; border='var(--success)'; color='var(--success-deep)'
+                    badgeBg='var(--success)'; badgeColor='#fff'
+                  } else if (i===selected && !result?.correct) {
+                    bg='var(--error-tint)'; border='var(--error)'; color='var(--error)'
+                    badgeBg='var(--error)'; badgeColor='#fff'
+                  }
+                } else if (i===selected) {
+                  bg='var(--lavender)'; border='var(--primary)'; color='var(--primary)'
+                  badgeBg='var(--primary)'; badgeColor='#fff'
+                }
+                return (
+                  <motion.button type="button" key={i} whileHover={!answered?{y:-1}:{}} onClick={()=>!answered&&setSelected(i)}
+                    style={{
+                      display:'flex', alignItems:'center', gap:12, padding:'14px 16px', borderRadius:16,
+                      border:`1.5px solid ${border}`, background:bg, color, cursor:answered?'default':'pointer',
+                      transition:'all 0.15s', textAlign:'left', width:'100%', boxShadow:'var(--shadow-card)',
+                    }}>
+                    <div style={{ width:30, height:30, borderRadius:10, background:badgeBg, display:'flex', alignItems:'center', justifyContent:'center', fontSize:'0.75rem', fontWeight:700, color:badgeColor, flexShrink:0 }}>
+                      {LETTERS[i]}
+                    </div>
+                    <span style={{ fontSize:'0.9rem', lineHeight:1.45, flex:1, fontWeight: i===selected ? 600 : 450 }}>{opt}</span>
+                    {answered && i===q.correct_answer && <CheckCircle size={17} color="var(--success-deep)"/>}
+                    {answered && i===selected && !result?.correct && <XCircle size={17} color="var(--error)"/>}
+                  </motion.button>
+                )
+              })}
+            </div>
+
+            {!answered && (
+              <div style={{ display:'flex', alignItems:'center', gap:7, marginBottom:'1rem', flexWrap:'wrap' }}>
+                <span style={{ fontSize:'0.76rem', color:'var(--text-muted)', fontWeight:600 }}>Confidence:</span>
+                {['not_sure','fairly_sure','very_sure'].map(c=>(
+                  <button key={c} onClick={()=>setConfidence(c)} style={{
+                    padding:'4px 12px', borderRadius:999,
+                    border:`1px solid ${confidence===c ? 'var(--primary)' : 'var(--border)'}`,
+                    background: confidence===c ? 'var(--lavender)' : 'var(--surface)',
+                    color: confidence===c ? 'var(--primary)' : 'var(--text-muted)',
+                    fontSize:'0.73rem', fontWeight: confidence===c ? 650 : 500, cursor:'pointer',
+                  }}>
+                    {c.replace('_',' ')}
+                  </button>
+                ))}
               </div>
             )}
-          </div>
 
-          {/* Options */}
-          <div style={{display:'flex',flexDirection:'column',gap:8,marginBottom:'1rem'}}>
-            {q.options?.map((opt,i)=>{
-              let bg='#fff', border='rgba(127,119,221,0.18)', color='#1a1440'
-              if(answered) {
-                if(i===q.correct_answer){bg='#E1F5EE';border='#1D9E75';color='#0F6E56'}
-                else if(i===selected&&!result?.correct){bg='#FBEAF0';border='#D4537E';color='#993556'}
-              } else if(i===selected){bg='#EEEDFE';border='#534AB7';color='#534AB7'}
-              return (
-                <motion.div key={i} whileHover={!answered?{scale:1.005}:{}} onClick={()=>!answered&&setSelected(i)}
-                  style={{display:'flex',alignItems:'center',gap:11,padding:'11px 14px',borderRadius:10,border:`1.5px solid ${border}`,background:bg,color,cursor:answered?'default':'pointer',transition:'all 0.15s'}}>
-                  <div style={{width:25,height:25,borderRadius:7,background:answered&&i===q.correct_answer?'#9FE1CB':answered&&i===selected?'#F4C0D1':'#EEEDFE',display:'flex',alignItems:'center',justifyContent:'center',fontSize:'0.72rem',fontWeight:700,color:answered&&i===q.correct_answer?'#0F6E56':answered&&i===selected?'#993556':'#534AB7',flexShrink:0}}>
-                    {LETTERS[i]}
+            {/* AI Feedback Component */}
+            {answered && result && (
+              <motion.div initial={{ opacity:0, y:6 }} animate={{ opacity:1, y:0 }}
+                className="soft-card"
+                style={{
+                  background: result.correct ? 'var(--success-tint)' : 'var(--error-tint)',
+                  border:`1px solid ${result.correct ? 'var(--success-soft)' : 'var(--error-soft)'}`,
+                  padding:'16px 18px', marginBottom:'1rem',
+                }}>
+                <div style={{ display:'flex', gap:12, alignItems:'flex-start' }}>
+                  {result.correct ? <CheckCircle size={20} color="var(--success-deep)" style={{ flexShrink:0, marginTop:2 }}/> : <XCircle size={20} color="var(--error)" style={{ flexShrink:0, marginTop:2 }}/>}
+                  <div style={{ flex:1, minWidth:0 }}>
+                    <div style={{ display:'flex', alignItems:'center', gap:8, flexWrap:'wrap', marginBottom:6 }}>
+                      <span style={{ fontSize:'0.9rem', fontWeight:700, color:'var(--text)' }}>
+                        {result.correct ? `Correct! +${result.xp_earned} XP` : 'Not quite — review the explanation'}
+                      </span>
+                      {result.streak > 1 && <Badge tone="warning"><Flame size={10}/> {result.streak} streak</Badge>}
+                    </div>
+                    <div style={{ fontSize:'0.84rem', color:'var(--text-soft)', lineHeight:1.6, marginBottom:10 }}>
+                      <MarkdownMath content={result.explanation}/>
+                    </div>
+                    <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(180px, 1fr))', gap:8 }}>
+                      <div style={{ padding:'8px 10px', borderRadius:10, background:'var(--surface)', fontSize:'0.76rem' }}>
+                        <div style={{ color:'var(--text-muted)', fontWeight:600, display:'flex', alignItems:'center', gap:4 }}><Target size={11} color="var(--primary)"/> Concept evaluated</div>
+                        <div style={{ fontWeight:700, color:'var(--text)', marginTop:2 }}>{conceptEvaluated}</div>
+                      </div>
+                      <div style={{ padding:'8px 10px', borderRadius:10, background:'var(--surface)', fontSize:'0.76rem' }}>
+                        <div style={{ color:'var(--text-muted)', fontWeight:600, display:'flex', alignItems:'center', gap:4 }}><Compass size={11} color="var(--secondary-deep)"/> Suggested revision</div>
+                        <div style={{ fontWeight:650, color:'var(--text)', marginTop:2 }}>
+                          {result.correct ? `Advance to deeper ${conceptEvaluated} problems` : `Review core rules & examples of ${conceptEvaluated}`}
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                  <span style={{fontSize:'0.88rem',lineHeight:1.45,flex:1}}>{opt}</span>
-                  {answered&&i===q.correct_answer&&<CheckCircle size={15} color="#1D9E75"/>}
-                  {answered&&i===selected&&!result?.correct&&<XCircle size={15} color="#D4537E"/>}
-                </motion.div>
-              )
-            })}
-          </div>
-
-          {/* Confidence selector */}
-          {!answered && (
-            <div style={{display:'flex',alignItems:'center',gap:7,marginBottom:'1rem',flexWrap:'wrap'}}>
-              <span style={{fontSize:'0.75rem',color:'#6B63A3',fontWeight:500}}>Confidence:</span>
-              {['not_sure','fairly_sure','very_sure'].map(c=>(
-                <button key={c} onClick={()=>setConfidence(c)} style={{padding:'3px 12px',borderRadius:16,border:`1px solid ${confidence===c?'#534AB7':'rgba(127,119,221,0.2)'}`,background:confidence===c?'#EEEDFE':'none',color:confidence===c?'#534AB7':'#6B63A3',fontSize:'0.72rem',fontWeight:500,cursor:'pointer',fontFamily:'Sora,sans-serif'}}>
-                  {c.replace('_',' ')}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Feedback */}
-          {answered && result && (
-            <motion.div initial={{opacity:0,y:5}} animate={{opacity:1,y:0}}
-              style={{background:result.correct?'linear-gradient(135deg,#E1F5EE,#EAF3DE)':'linear-gradient(135deg,#FBEAF0,#FAEEDA)',border:`1px solid ${result.correct?'#9FE1CB':'#F4C0D1'}`,borderRadius:10,padding:'12px 14px',marginBottom:'1rem'}}>
-              <div style={{display:'flex',gap:8}}>
-                <span style={{fontSize:'1.1rem'}}>{result.correct?'✅':'❌'}</span>
-                <div>
-                  <div style={{fontSize:'0.82rem',fontWeight:600,color:'#1a1440',marginBottom:3}}>
-                    {result.correct?`Correct! +${result.xp_earned} XP`:'Incorrect'}
-                    {result.streak>1&&<span style={{marginLeft:8,fontSize:'0.7rem',background:'#EEEDFE',color:'#534AB7',padding:'1px 7px',borderRadius:10}}>🔥 {result.streak} streak</span>}
-                  </div>
-                  <div style={{fontSize:'0.8rem',color:'#1a1440',lineHeight:1.6}}>{result.explanation}</div>
                 </div>
-              </div>
-            </motion.div>
-          )}
-
-          {/* Hint */}
-          {hintShown && (
-            <div style={{background:'#EEEDFE',borderRadius:10,padding:'8px 14px',marginBottom:'0.8rem',fontSize:'0.78rem',color:'#534AB7'}}>
-              💡 <strong>Hint:</strong> This {q.difficulty} {q.topic} question focuses on {q.tags?.[0]||q.subtopic||'core concepts'}. Think carefully about the key principles.
-            </div>
-          )}
-
-          {/* Action buttons */}
-          <div style={{display:'flex',gap:8}}>
-            {!answered ? (
-              <>
-                <button onClick={submitAnswer} disabled={selected===null||submitting}
-                  style={{flex:1,padding:'11px',background:selected===null?'#EEEDFE':'linear-gradient(135deg,#7F77DD,#534AB7)',color:selected===null?'#9D97C8':'#fff',border:'none',borderRadius:10,fontSize:'0.88rem',fontWeight:600,cursor:selected===null?'not-allowed':'pointer',fontFamily:'Sora,sans-serif',transition:'all 0.2s'}}>
-                  {submitting?'Checking…':'Submit Answer'}
-                </button>
-                <button onClick={()=>setHintShown(h=>!h)} style={{padding:'11px 14px',background:'none',border:'1.5px solid rgba(127,119,221,0.2)',borderRadius:10,color:'#6B63A3',cursor:'pointer',display:'flex',alignItems:'center',gap:5,fontSize:'0.82rem',fontFamily:'Sora,sans-serif'}}>
-                  <Lightbulb size={14}/> Hint
-                </button>
-              </>
-            ) : (
-              <button onClick={nextQuestion} style={{flex:1,padding:'11px',background:'linear-gradient(135deg,#7F77DD,#534AB7)',color:'#fff',border:'none',borderRadius:10,fontSize:'0.88rem',fontWeight:600,cursor:'pointer',fontFamily:'Sora,sans-serif',display:'flex',alignItems:'center',justifyContent:'center',gap:7}}>
-                {qIndex+1<session.questions.length?<>Next Question <ChevronRight size={15}/></>:'See Results 🏆'}
-              </button>
+              </motion.div>
             )}
-          </div>
-        </motion.div>
-      </AnimatePresence>
-      <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
+
+            {hintShown && (
+              <div style={{ background:'var(--info-tint)', border:'1px solid var(--border)', borderRadius:12, padding:'10px 14px', marginBottom:'0.9rem', fontSize:'0.82rem', color:'var(--info-deep, #2E6FA8)' }}>
+                <Lightbulb size={14} style={{ display:'inline', verticalAlign:'-2px', marginRight:5 }}/>
+                <strong>Hint:</strong> This {q.difficulty} {q.topic} question focuses on {conceptEvaluated}. Focus on the core definition and eliminate extreme options.
+              </div>
+            )}
+
+            <div style={{ display:'flex', gap:10 }}>
+              {!answered ? (
+                <>
+                  <Button onClick={submitAnswer} disabled={selected===null || submitting} style={{ flex:1 }}>
+                    {submitting ? 'Checking…' : 'Submit Answer'}
+                  </Button>
+                  <Button variant="secondary" onClick={()=>setHintShown(h=>!h)}>
+                    <Lightbulb size={14}/> Hint
+                  </Button>
+                </>
+              ) : (
+                <Button onClick={nextQuestion} style={{ flex:1 }}>
+                  {qIndex+1 < session.questions.length ? <>Next Question <ChevronRight size={15}/></> : 'See Results'}
+                </Button>
+              )}
+            </div>
+          </motion.div>
+        </AnimatePresence>
+      </div>
+
+      {/* Right Panel */}
+      <aside className="soft-card" style={{ padding:'1.2rem', position:'sticky', top:16 }}>
+        <div style={{ fontSize:'0.72rem', fontWeight:700, color:'var(--text-faint)', letterSpacing:'0.05em', textTransform:'uppercase' }}>Current Level</div>
+        <div style={{ fontSize:'1.4rem', fontWeight:800, margin:'4px 0 6px' }}>Level {user?.level || 1}</div>
+        <Badge tone="info" style={{ marginBottom:14 }}>Adaptive difficulty: {q.difficulty}</Badge>
+
+        <div style={{ fontSize:'0.76rem', color:'var(--text-muted)', marginBottom:6, display:'flex', justifyContent:'space-between' }}>
+          <span>Question progress</span>
+          <b>{qIndex + 1}/{session.questions.length}</b>
+        </div>
+        <div style={{ height:8, background:'var(--surface-alt)', borderRadius:99, overflow:'hidden', marginBottom:16 }}>
+          <div style={{ width:`${progress}%`, height:'100%', background:'var(--primary)', borderRadius:99, transition:'width 300ms ease' }}/>
+        </div>
+
+        <div style={{ display:'flex', justifyContent:'center', margin:'6px 0' }}>
+          <QuizAssistant width={142} height={116}/>
+        </div>
+        <p style={{ fontSize:'0.78rem', color:'var(--text-muted)', margin:'6px 0 0', textAlign:'center' }}>
+          {user?.xp || 0} XP earned · stay focused!
+        </p>
+      </aside>
     </div>
   )
 }
