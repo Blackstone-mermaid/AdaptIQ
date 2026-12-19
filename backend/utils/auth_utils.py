@@ -7,6 +7,7 @@ from database.db import get_db
 from models.models import User
 import bcrypt
 import os
+import re
 
 
 SECRET_KEY = os.getenv("SECRET_KEY")
@@ -33,7 +34,7 @@ def hash_password(password: str) -> str:
     """
     return bcrypt.hashpw(
         password.encode("utf-8"),
-        bcrypt.gensalt()
+        bcrypt.gensalt(rounds=12)
     ).decode("utf-8")
 
 
@@ -53,6 +54,30 @@ def verify_password(
         return False
 
 
+def validate_password_strength(password: str) -> tuple[bool, Optional[str]]:
+    """
+    Validate password meets security requirements.
+    Returns (is_valid, error_message).
+    """
+    if len(password) < 8:
+        return False, "Password must be at least 8 characters"
+    if len(password) > 128:
+        return False, "Password must be at most 128 characters"
+    
+    has_upper = any(c.isupper() for c in password)
+    has_lower = any(c.islower() for c in password)
+    has_digit = any(c.isdigit() for c in password)
+    has_special = any(c in '!@#$%^&*()_+-=[]{}|;:,.<>?`~' for c in password)
+    
+    if not (has_upper and has_lower and has_digit and has_special):
+        return False, (
+            "Password must contain at least one uppercase letter, "
+            "one lowercase letter, one number, and one special character"
+        )
+    
+    return True, None
+
+
 def create_access_token(data: dict) -> str:
     """
     Create JWT access token.
@@ -70,6 +95,7 @@ def create_access_token(data: dict) -> str:
         {
             "exp": expire,
             "type": "access",
+            "iat": datetime.now(timezone.utc),
         }
     )
 

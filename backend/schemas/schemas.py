@@ -2,6 +2,8 @@ from pydantic import (
     BaseModel,
     EmailStr,
     Field,
+    field_validator,
+    model_validator,
 )
 
 from typing import (
@@ -12,6 +14,7 @@ from typing import (
 )
 
 from datetime import datetime
+import re
 
 
 # =============================================================================
@@ -22,14 +25,52 @@ class UserCreate(BaseModel):
     username: str = Field(
         min_length=3,
         max_length=50,
+        pattern=r"^[a-zA-Z0-9_-]+$",
+        description="Username must be 3-50 characters, letters, numbers, hyphens, underscores only"
     )
 
     email: EmailStr
 
     password: str = Field(
-        min_length=6,
-        max_length=100,
+        min_length=8,
+        max_length=128,
+        description="Password must be 8-128 characters"
     )
+
+    confirm_password: str = Field(
+        min_length=8,
+        max_length=128,
+        description="Confirm password must match password"
+    )
+
+    @field_validator('password')
+    @classmethod
+    def validate_password_strength(cls, v: str) -> str:
+        """Validate password meets security requirements."""
+        if len(v) < 8:
+            raise ValueError('Password must be at least 8 characters')
+        if len(v) > 128:
+            raise ValueError('Password must be at most 128 characters')
+        
+        has_upper = any(c.isupper() for c in v)
+        has_lower = any(c.islower() for c in v)
+        has_digit = any(c.isdigit() for c in v)
+        has_special = any(c in '!@#$%^&*()_+-=[]{}|;:,.<>?`~' for c in v)
+        
+        if not (has_upper and has_lower and has_digit and has_special):
+            raise ValueError(
+                'Password must contain at least one uppercase letter, '
+                'one lowercase letter, one number, and one special character'
+            )
+        return v
+
+    @model_validator(mode='after')
+    @classmethod
+    def validate_passwords_match(cls, data: dict) -> dict:
+        """Ensure password and confirm_password match."""
+        if data.get('password') != data.get('confirm_password'):
+            raise ValueError('Passwords do not match')
+        return data
 
 
 class UserLogin(BaseModel):

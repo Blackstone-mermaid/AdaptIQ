@@ -1,6 +1,6 @@
 # backend/api/routes/auth.py
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from utils.rate_limit import rate_limit
@@ -24,6 +24,7 @@ from utils.auth_utils import (
     verify_password,
     create_access_token,
     get_current_user,
+    validate_password_strength,
 )
 from utils.cache import invalidate_user as cache_invalidate_user
 
@@ -88,7 +89,6 @@ def register(
     """
     Register a new user and initialize RL state.
     """
-
     email = user_data.email.strip().lower()
     username = user_data.username.strip()
 
@@ -100,8 +100,14 @@ def register(
 
     if existing_email:
         raise HTTPException(
-            status_code=400,
-            detail="Email already registered",
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "success": False,
+                "error": {
+                    "code": "EMAIL_EXISTS",
+                    "message": "An account with this email already exists. Please log in instead."
+                }
+            }
         )
 
     existing_username = (
@@ -112,16 +118,34 @@ def register(
 
     if existing_username:
         raise HTTPException(
-            status_code=400,
-            detail="Username already taken",
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "success": False,
+                "error": {
+                    "code": "USERNAME_EXISTS",
+                    "message": "This username is already taken. Please choose another."
+                }
+            }
+        )
+
+    # Additional password validation (also handled by Pydantic)
+    is_valid, error_msg = validate_password_strength(user_data.password)
+    if not is_valid:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "success": False,
+                "error": {
+                    "code": "WEAK_PASSWORD",
+                    "message": error_msg
+                }
+            }
         )
 
     user = User(
         username=username,
         email=email,
-        hashed_password=hash_password(
-            user_data.password
-        ),
+        hashed_password=hash_password(user_data.password),
         xp=0,
         level=1,
         streak=0,
@@ -192,8 +216,14 @@ def login(
         )
     ):
         raise HTTPException(
-            status_code=401,
-            detail="Invalid credentials",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={
+                "success": False,
+                "error": {
+                    "code": "INVALID_CREDENTIALS",
+                    "message": "Invalid email or password"
+                }
+            }
         )
 
     token = create_access_token(
