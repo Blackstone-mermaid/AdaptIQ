@@ -1,77 +1,370 @@
 """
-Grok (xAI) Quiz Generation Engine
-=================================
+Provider abstraction for AI Tutor and Quiz Generation.
 
-Adaptive Learning Companion
-
-Replaces the old Gemini engine. xAI exposes an OpenAI-compatible
-Chat Completions API, so we call it directly with httpx
-(no extra SDK needed).
-
-Features
---------
-- Async (httpx.AsyncClient, no thread hop)
-- Real retries with exponential backoff (429 / 5xx / timeouts)
-- Enforced request timeout (AI_TIMEOUT)
-- JSON mode (response_format=json_object) + tolerant parsing
-- Partial results are KEPT; only the missing questions are re-requested
-- Auto-recovery if the configured model name is unknown (uses /v1/models)
-- Loud, specific errors: the failure reason is logged AND returned to the API
-- Template fallback only as the very last resort
+Supports multiple providers with a unified interface:
+- Groq (OpenAI-compatible)
+- xAI Grok (OpenAI-compatible)
+- Structured response validation
+- Consistent error handling
 """
 
-from dotenv import load_dotenv
-
-load_dotenv()
+from __future__ import annotations
 
 import os
 import json
 import re
 import asyncio
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Literal
+from abc import ABC, abstractmethod
 
 import httpx
+
+# Import os was already added above
 
 logger = logging.getLogger(__name__)
 
 # ============================================================
-# Environment
+# Environment Configuration
 # ============================================================
+
+from dotenv import load_dotenv
+load_dotenv()
+
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
+GROQ_BASE_URL = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1").rstrip("/")
 
 XAI_API_KEY = os.getenv("XAI_API_KEY", "").strip()
 XAI_MODEL = os.getenv("XAI_MODEL", "grok-4.3").strip()
 XAI_BASE_URL = os.getenv("XAI_BASE_URL", "https://api.x.ai/v1").rstrip("/")
 
-# Groq (OpenAI-compatible) - used when GROQ_API_KEY is set, or when the
-# XAI_API_KEY actually holds a Groq key (gsk_... prefix).
-GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
-GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
-GROQ_BASE_URL = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1").rstrip("/")
-
-
-def _resolve_provider() -> Tuple[str, str, str, str]:
-    """Pick (provider, api_key, base_url, default_model)."""
-    if GROQ_API_KEY:
-        return "groq", GROQ_API_KEY, GROQ_BASE_URL, GROQ_MODEL
-    if XAI_API_KEY.startswith("gsk_"):
-        # gsk_ keys belong to Groq, not xAI - don't send them to api.x.ai
-        return "groq", XAI_API_KEY, GROQ_BASE_URL, GROQ_MODEL
-    return "xai", XAI_API_KEY, XAI_BASE_URL, XAI_MODEL
-
-
-_PROVIDER, _API_KEY, _BASE_URL, _DEFAULT_MODEL = _resolve_provider()
-
 REQUEST_TIMEOUT = int(os.getenv("AI_TIMEOUT", "90"))
 MAX_RETRIES = int(os.getenv("AI_MAX_RETRIES", "6"))
 
-# Updated at runtime; shown by /status so you can see the real problem.
-_state: Dict[str, Any] = {
-    "provider": _PROVIDER,
-    "model": _DEFAULT_MODEL,
+
+# ============================================================
+# Provider Interface
+# ============================================================
+
+class LLMProvider(ABC):
+    """Abstract base class for LLM providers."""
+    
+    @abstractmethod
+    async def chat_completion(
+        self,
+        messages: List[Dict[str, str]],
+        temperature: float = 0.7,
+        max_tokens: int = 8000,
+        response_format: Optional[Dict[str, str]] = None,
+    ) -> Tuple[str, Dict[str, Any]]:
+        """
+        Execute a chat completion request.
+        
+        Returns (response_text, metadata_dict)
+        """
+        pass
+    
+    @abstractmethod
+    def validate_response(self, response: str, expected_schema: Optional[Dict] = None) -> bool:
+        """Validate that the response matches expected format."""
+        pass
+    
+    @abstractmethod
+    def get_status(self) -> Dict[str, Any]:
+        """Return provider status and configuration."""
+        pass
+
+
+class GroqProvider(LLMProvider):
+    """Groq provider (OpenAI-compatible API)."""
+    
+    def __init__(self, api_key: str, model: str, base_url: str):
+        self.api_key = api_key
+        self.model = model
+        self.base_url = base_url
+        self._last_error: Optional[str] = None
+        self._last_ok: bool = False
+    
+    async def chat_completion(
+        self,
+        messages: List[Dict[str, str]],
+        temperature: float = 0.7,
+        max_tokens: int = 8000,
+        response_format: Optional[Dict[str, str]] = None,
+    ) -> Tuple[str, Dict[str, Any]]:
+        timeout = httpx.Timeout(REQUEST_TIMEOUT, connect=15.0)
+        
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if response_format:
+            payload["response_format"] = response_format
+        
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            for attempt in range(1, MAX_RETRIES + 1):
+                try:
+                    resp = await client.post(
+                        f"{self.base_url}/chat/completions",
+                        headers={
+                            "Authorization": f"Bearer {self.api_key}",
+                            "Content-Type": "application/json",
+                        },
+                        json=payload,
+                    )
+                    
+                    if resp.status_code != 200:
+                        self._last_error = f"HTTP {resp.status_code}: {resp.text[:200]}"
+                        self._last_ok = False
+                        if resp.status_code in (429, 500, 502, 503) and attempt < MAX_RETRIES:
+                            await asyncio.sleep(min(2 ** (attempt - 1) * 5, 60))
+                            continue
+                        raise Exception(self._last_error)
+                    
+                    data = resp.json()
+                    content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+                    if not content:
+                        raise Exception("Empty response from provider")
+                    
+                    self._last_error = None
+                    self._last_ok = True
+                    return content, {"provider": "groq", "model": self.model}
+                    
+                except Exception as e:
+                    self._last_error = str(e)
+                    self._last_ok = False
+                    if attempt < MAX_RETRIES:
+                        await asyncio.sleep(min(2 ** (attempt - 1) * 5, 60))
+                        continue
+                    raise
+    
+    def validate_response(self, response: str, expected_schema: Optional[Dict] = None) -> bool:
+        """Validate JSON response if schema provided."""
+        if not expected_schema:
+            return bool(response.strip())
+        
+        try:
+            parsed = json.loads(response)
+            if isinstance(expected_schema, dict):
+                for key in expected_schema:
+                    if key not in parsed:
+                        return False
+            return True
+        except:
+            return False
+    
+    def get_status(self) -> Dict[str, Any]:
+        return {
+            "provider": "groq",
+            "model": self.model,
+            "available": bool(self.api_key),
+            "last_error": self._last_error,
+            "last_ok": self._last_ok,
+        }
+
+
+class XAIProvider(LLMProvider):
+    """xAI Grok provider (OpenAI-compatible API)."""
+    
+    def __init__(self, api_key: str, model: str, base_url: str):
+        self.api_key = api_key
+        self.model = model
+        self.base_url = base_url
+        self._last_error: Optional[str] = None
+        self._last_ok: bool = False
+    
+    async def chat_completion(
+        self,
+        messages: List[Dict[str, str]],
+        temperature: float = 0.7,
+        max_tokens: int = 8000,
+        response_format: Optional[Dict[str, str]] = None,
+    ) -> Tuple[str, Dict[str, Any]]:
+        timeout = httpx.Timeout(REQUEST_TIMEOUT, connect=15.0)
+        
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if response_format:
+            payload["response_format"] = response_format
+        
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            for attempt in range(1, MAX_RETRIES + 1):
+                try:
+                    resp = await client.post(
+                        f"{self.base_url}/chat/completions",
+                        headers={
+                            "Authorization": f"Bearer {self.api_key}",
+                            "Content-Type": "application/json",
+                        },
+                        json=payload,
+                    )
+                    
+                    if resp.status_code != 200:
+                        self._last_error = f"HTTP {resp.status_code}: {resp.text[:200]}"
+                        self._last_ok = False
+                        if resp.status_code in (429, 500, 502, 503) and attempt < MAX_RETRIES:
+                            await asyncio.sleep(min(2 ** (attempt - 1) * 5, 60))
+                            continue
+                        raise Exception(self._last_error)
+                    
+                    data = resp.json()
+                    content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+                    if not content:
+                        raise Exception("Empty response from provider")
+                    
+                    self._last_error = None
+                    self._last_ok = True
+                    return content, {"provider": "xai", "model": self.model}
+                    
+                except Exception as e:
+                    self._last_error = str(e)
+                    self._last_ok = False
+                    if attempt < MAX_RETRIES:
+                        await asyncio.sleep(min(2 ** (attempt - 1) * 5, 60))
+                        continue
+                    raise
+    
+    def validate_response(self, response: str, expected_schema: Optional[Dict] = None) -> bool:
+        if not expected_schema:
+            return bool(response.strip())
+        
+        try:
+            parsed = json.loads(response)
+            if isinstance(expected_schema, dict):
+                for key in expected_schema:
+                    if key not in parsed:
+                        return False
+            return True
+        except:
+            return False
+    
+    def get_status(self) -> Dict[str, Any]:
+        return {
+            "provider": "xai",
+            "model": self.model,
+            "available": bool(self.api_key),
+            "last_error": self._last_error,
+            "last_ok": self._last_ok,
+        }
+
+
+# ============================================================
+# Provider Factory
+# ============================================================
+
+def get_provider() -> Optional[LLMProvider]:
+    """Get the active LLM provider based on configuration."""
+    # Auto-detect: if XAI key starts with gsk_, it's actually a Groq key
+    if XAI_API_KEY.startswith("gsk_"):
+        if GROQ_API_KEY:
+            return GroqProvider(GROQ_API_KEY, GROQ_MODEL, GROQ_BASE_URL)
+        return GroqProvider(XAI_API_KEY, GROQ_MODEL, GROQ_BASE_URL)
+    
+    # Explicit Groq
+    if GROQ_API_KEY:
+        return GroqProvider(GROQ_API_KEY, GROQ_MODEL, GROQ_BASE_URL)
+    
+    # xAI
+    if XAI_API_KEY:
+        return XAIProvider(XAI_API_KEY, XAI_MODEL, XAI_BASE_URL)
+    
+    return None
+
+
+def get_all_providers() -> List[Dict[str, Any]]:
+    """Get status of all configured providers."""
+    providers = []
+    
+    if GROQ_API_KEY:
+        groq = GroqProvider(GROQ_API_KEY, GROQ_MODEL, GROQ_BASE_URL)
+        providers.append(groq.get_status())
+    
+    if XAI_API_KEY and not XAI_API_KEY.startswith("gsk_"):
+        xai = XAIProvider(XAI_API_KEY, XAI_MODEL, XAI_BASE_URL)
+        providers.append(xai.get_status())
+    
+    return providers
+
+
+# ============================================================
+# Legacy Functions (backward compatibility)
+# ============================================================
+
+# For backward compatibility, define the global state variables
+# that the old functions expect
+_PROVIDER = "unknown"
+_API_KEY = ""
+_BASE_URL = ""
+_DEFAULT_MODEL = ""
+_state = {
+    "provider": "unknown",
+    "model": "",
     "last_error": None,
-    "last_ok": None,
+    "last_ok": False,
 }
+
+def _resolve_provider_legacy() -> Tuple[str, str, str, str]:
+    """Legacy provider resolution for backward compatibility."""
+    if GROQ_API_KEY:
+        return "groq", GROQ_API_KEY, GROQ_BASE_URL, GROQ_MODEL
+    if XAI_API_KEY.startswith("gsk_"):
+        return "groq", XAI_API_KEY, GROQ_BASE_URL, GROQ_MODEL
+    return "xai", XAI_API_KEY, XAI_BASE_URL, XAI_MODEL
+
+def _update_global_state():
+    global _PROVIDER, _API_KEY, _BASE_URL, _DEFAULT_MODEL, _state
+    _PROVIDER, _API_KEY, _BASE_URL, _DEFAULT_MODEL = _resolve_provider_legacy()
+    _state["provider"] = _PROVIDER
+    _state["model"] = _DEFAULT_MODEL
+
+async def _grok_request_legacy(prompt: str) -> str:
+    """Legacy wrapper using new provider abstraction."""
+    _update_global_state()
+    provider = get_provider()
+    if not provider:
+        raise Exception("No AI provider configured")
+    
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": prompt},
+    ]
+    
+    response, meta = await provider.chat_completion(
+        messages,
+        temperature=0.7,
+        max_tokens=8000,
+        response_format={"type": "json_object"},
+    )
+    
+    # Update state
+    _state["last_error"] = provider._last_error
+    _state["last_ok"] = provider._last_ok
+    
+    return response
+
+# Override the old _grok_request to use the new implementation
+_grok_request = _grok_request_legacy
+
+async def get_status() -> Dict[str, Any]:
+    """Get AI provider status."""
+    providers = get_all_providers()
+    active = get_provider()
+    
+    return {
+        "provider": active.__class__.__name__.replace("Provider", "").lower() if active else "none",
+        "model": active.model if active else None,
+        "available": active is not None,
+        "last_error": active._last_error if active else None,
+        "last_ok": active._last_ok if active else False,
+        "all_providers": providers,
+    }
 
 # ============================================================
 # Prompt

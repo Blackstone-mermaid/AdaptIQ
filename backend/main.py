@@ -21,6 +21,7 @@ from api.routes import (
     phi3_quiz,
     rooms,
     tutor,
+    rl_evaluation,
 )
 
 # Reduce noisy asyncio logs
@@ -105,6 +106,12 @@ app.include_router(
     tags=["AI Quiz Generation"],
 )
 
+app.include_router(
+    rl_evaluation.router,
+    prefix="/api/rl-evaluation",
+    tags=["RL Evaluation"],
+)
+
 # Learning platform routes carry their own /api prefix
 app.include_router(rooms.router)
 app.include_router(tutor.router)
@@ -126,12 +133,82 @@ def root():
 @app.get("/api/health")
 def health():
     """
-    Backend health check.
+    Health check with actual dependency status.
     """
+    from database.db import engine, test_connection
+    from datetime import datetime
+    
+    db_status = "unknown"
+    db_details = {}
+    
+    try:
+        db_connected = test_connection()
+        if db_connected:
+            db_status = "healthy"
+            from database.db import DATABASE_URL
+            db_type = "sqlite" if DATABASE_URL.startswith("sqlite") else "postgresql"
+            db_details = {"type": db_type}
+        else:
+            db_status = "unhealthy"
+            db_details = {"error": "Connection failed"}
+    except Exception as e:
+        db_status = "error"
+        db_details = {"error": str(e)}
+    
+    # Check AI provider
+    ai_status = "unknown"
+    ai_details = {}
+    
+    try:
+        from ai.grok_engine import get_all_providers
+        providers = get_all_providers()
+        if providers:
+            available = [p for p in providers if p.get("available")]
+            if available:
+                ai_status = "healthy"
+                ai_details = {
+                    "providers": [p["provider"] for p in available],
+                    "active": available[0]["provider"] if available else None,
+                }
+            else:
+                ai_status = "unavailable"
+                ai_details = {"reason": "No API keys configured"}
+        else:
+            ai_status = "unavailable"
+            ai_details = {"reason": "No providers configured"}
+    except Exception as e:
+        ai_status = "error"
+        ai_details = {"error": str(e)}
+    
+    overall_status = "healthy" if db_status == "healthy" else "degraded"
+    if db_status == "error":
+        overall_status = "unhealthy"
+    
     return {
-        "status": "healthy",
+        "status": overall_status,
         "version": "4.0.0",
-        "database": "connected",
-        "ai_provider": "Grok (xAI)",
-        "rl_engine": "Q-Learning Enabled",
+        "timestamp": datetime.utcnow().isoformat(),
+        "dependencies": {
+            "database": {"status": db_status, **db_details},
+            "ai_provider": {"status": ai_status, **ai_details},
+        },
     }
+
+
+@app.get("/api/health/live")
+def liveness():
+    """Quick liveness check without external dependencies."""
+    return {"status": "alive"}
+
+
+@app.get("/api/health/ready")
+def readiness():
+    """Readiness check - verifies database connectivity."""
+    from database.db import test_connection
+    
+    try:
+        if test_connection():
+            return {"status": "ready"}
+        return {"status": "not_ready", "reason": "database_unavailable"}
+    except Exception as e:
+        return {"status": "not_ready", "reason": str(e)}

@@ -32,6 +32,7 @@ export const quizAPI = {
   getRLState: () => api.get('/quiz/rl-state'),
   getRLProfile: (includeQ = false) => api.get('/quiz/rl-profile', { params: { include_q_table: includeQ } }),
   getRLDataset: (format = 'json') => api.get('/quiz/rl-dataset', { params: { format } }),
+  getLearningProgress: () => api.get('/quiz/learning-progress'),
 }
 export const analyticsAPI = {
   getSummary: () => api.get('/analytics/summary'),

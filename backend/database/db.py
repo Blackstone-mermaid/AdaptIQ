@@ -4,6 +4,7 @@ from sqlalchemy.orm import (
     sessionmaker,
 )
 from dotenv import load_dotenv
+import os
 
 import os
 
@@ -141,6 +142,36 @@ def create_tables():
     ensure_schema_migrations()
     ensure_indexes()
 
+    # Ensure learning_sessions table exists (new model)
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS learning_sessions (
+                    id INTEGER PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    topic VARCHAR(100),
+                    difficulty_mode VARCHAR(20) DEFAULT 'manual',
+                    questions_attempted INTEGER DEFAULT 0,
+                    correct INTEGER DEFAULT 0,
+                    accuracy FLOAT DEFAULT 0.0,
+                    total_time FLOAT DEFAULT 0.0,
+                    mastery_before FLOAT,
+                    mastery_after FLOAT,
+                    started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    ended_at TIMESTAMP,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+            """))
+            conn.execute(text("""
+                CREATE INDEX IF NOT EXISTS ix_lssession_user_created ON learning_sessions (user_id, created_at)
+            """))
+            conn.execute(text("""
+                CREATE INDEX IF NOT EXISTS ix_lssession_user_mode ON learning_sessions (user_id, difficulty_mode)
+            """))
+    except Exception as e:
+        print(f"learning_sessions table creation skipped: {e}")
+
 
 # ============================================================
 # Indexes (safe on existing tables: IF NOT EXISTS)
@@ -156,6 +187,21 @@ INDEX_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS ix_questions_topic_diff ON questions (topic, difficulty)",
     # rl_experience_log - dataset export / time queries
     "CREATE INDEX IF NOT EXISTS ix_rl_exp_user_created ON rl_experience_log (user_id, created_at)",
+    # learning_sessions - RL evaluation queries
+    "CREATE INDEX IF NOT EXISTS ix_lssession_user_created ON learning_sessions (user_id, created_at)",
+    "CREATE INDEX IF NOT EXISTS ix_lssession_user_mode ON learning_sessions (user_id, difficulty_mode)",
+    # topic_mastery - knowledge tracing queries
+    "CREATE INDEX IF NOT EXISTS ix_mastery_user_topic ON topic_mastery (user_id, topic)",
+    # user_rl_params - user parameter lookups
+    "CREATE INDEX IF NOT EXISTS ix_user_params_user ON user_rl_params (user_id)",
+    # study_rooms and topic_rooms - learning platform queries
+    "CREATE INDEX IF NOT EXISTS ix_studyrooms_user ON study_rooms (user_id)",
+    "CREATE INDEX IF NOT EXISTS ix_topicrooms_user ON topic_rooms (user_id)",
+    "CREATE INDEX IF NOT EXISTS ix_topicrooms_room ON topic_rooms (study_room_id)",
+    # learning_content - RAG index building
+    "CREATE INDEX IF NOT EXISTS ix_content_room ON learning_content (topic_room_id)",
+    # learning_resources - RAG index building
+    "CREATE INDEX IF NOT EXISTS ix_resources_room ON learning_resources (topic_room_id)",
 ]
 
 
@@ -213,6 +259,11 @@ COLUMN_MIGRATIONS = [
     ("users", "preferred_style", "VARCHAR(50)"),
     ("users", "daily_minutes", "INTEGER"),
     ("users", "font_size", "VARCHAR(10)"),
+    ("rl_states", "state_encoder_version", "VARCHAR(20) DEFAULT 'v2'"),
+    ("rl_states", "reward_function_version", "VARCHAR(20) DEFAULT 'v1'"),
+    ("rl_states", "policy_version", "VARCHAR(20) DEFAULT 'v1'"),
+    ("quiz_attempts", "difficulty_mode", "VARCHAR(20) DEFAULT 'manual'"),
+    ("quiz_attempts", "rl_recommended_difficulty", "VARCHAR(20)"),
 ]
 
 

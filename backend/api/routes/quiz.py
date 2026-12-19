@@ -39,6 +39,7 @@ from models.models import (
     RLState,
     DailyStats,
     GeneratedQuizSession,
+    LearningSession,
 )
 
 from schemas.schemas import (
@@ -118,6 +119,82 @@ def _get_or_create_rl(
     """
 
     return get_or_create_rl_state(db, user_id)
+
+
+# =============================================================================
+# LEARNING SESSION HELPERS
+# =============================================================================
+
+def _get_or_create_session(
+    user_id: int,
+    topic: str,
+    difficulty_mode: str,
+    db: Session,
+) -> LearningSession:
+    """
+    Get or create a learning session for tracking RL evaluation.
+    A session groups attempts for manual vs automatic comparison.
+    """
+    # Find an active session (within last 2 hours) for the same topic and mode
+    from datetime import datetime, timedelta
+    
+    cutoff = datetime.utcnow() - timedelta(hours=2)
+    
+    session = (
+        db.query(LearningSession)
+        .filter(
+            LearningSession.user_id == user_id,
+            LearningSession.topic == topic,
+            LearningSession.difficulty_mode == difficulty_mode,
+            LearningSession.ended_at.is_(None),
+            LearningSession.started_at >= cutoff,
+        )
+        .order_by(LearningSession.started_at.desc())
+        .first()
+    )
+    
+    if session:
+        return session
+    
+    # Create new session
+    mastery = _get_mastery_obj(user_id, topic, db)
+    
+    session = LearningSession(
+        user_id=user_id,
+        topic=topic,
+        difficulty_mode=difficulty_mode,
+        questions_attempted=0,
+        correct=0,
+        accuracy=0.0,
+        total_time=0.0,
+        mastery_before=mastery.mastery_score if mastery else None,
+        mastery_after=None,
+        started_at=datetime.utcnow(),
+    )
+    db.add(session)
+    db.flush()
+    return session
+
+
+def _update_session(
+    session: LearningSession,
+    is_correct: bool,
+    response_time: float,
+    mastery_after: float,
+    db: Session,
+) -> None:
+    """
+    Update session metrics after an attempt.
+    """
+    session.questions_attempted += 1
+    if is_correct:
+        session.correct += 1
+    session.total_time += response_time
+    session.accuracy = round(
+        session.correct / max(session.questions_attempted, 1),
+        3,
+    )
+    session.mastery_after = mastery_after
 
 
 # =============================================================================
@@ -390,6 +467,14 @@ def submit_answer(
 
     difficulty_before = rl.current_difficulty
 
+    # Get or create learning session for RL evaluation
+    session = _get_or_create_session(
+        current_user.id,
+        question.topic,
+        difficulty_mode,
+        db,
+    )
+
     # ---------------------------------------------------------
     # Memory snapshots taken BEFORE this answer is applied
     # ---------------------------------------------------------
@@ -426,6 +511,24 @@ def submit_answer(
         stats=stats,
         topic_attempts=mastery.attempts,
     )
+
+    # ---------------------------------------------------------
+    # Difficulty mode tracking
+    # ---------------------------------------------------------
+    
+    # Determine if this is manual or automatic mode based on the request
+    # The quiz session generation sets the difficulty, but we need to track
+    # whether it was RL-recommended or user-selected
+    rl_recommended_difficulty = None
+    difficulty_mode = "manual"  # default
+    
+    # If the action came from RL, record the recommended difficulty
+    if action_source in ("rl_greedy", "rl_explore"):
+        difficulty_mode = "automatic"
+        rl_recommended_difficulty = next_difficulty
+    else:
+        difficulty_mode = "manual"
+        rl_recommended_difficulty = None
 
     # ---------------------------------------------------------
     # Current State + Adaptive Action (user's own epsilon / trust)
@@ -558,6 +661,15 @@ def submit_answer(
         + timedelta(
             days=review_days
         )
+    )
+
+    # Update learning session with new mastery
+    _update_session(
+        session,
+        is_correct,
+        payload.response_time,
+        mastery.mastery_score,
+        db,
     )
 
     # ---------------------------------------------------------
@@ -836,6 +948,10 @@ def submit_answer(
 
         xp_earned=
             xp_earned,
+
+        # RL decision tracking
+        difficulty_mode=difficulty_mode,
+        rl_recommended_difficulty=rl_recommended_difficulty,
     )
 
     db.add(attempt)
@@ -1504,3 +1620,174 @@ def get_rl_dataset(
         "next_cursor": next_cursor,
         "data": rows,
     }
+
+
+# =============================================================================
+# LEARNING PROGRESS & INSIGHTS (for Profile)
+# =============================================================================
+
+@router.get("/learning-progress")
+def get_learning_progress(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Personal learning progress and RL mode comparison for the profile page.
+    """
+    cache_key = f"u{current_user.id}:learning-progress"
+    cached = cache_get(cache_key, ttl=60)
+    if cached is not None:
+        return cached
+
+    from datetime import datetime, timedelta
+
+    # Overall stats
+    attempts = (
+        db.query(QuizAttempt)
+        .filter(QuizAttempt.user_id == current_user.id)
+        .count()
+    )
+    
+    correct = (
+        db.query(QuizAttempt)
+        .filter(
+            QuizAttempt.user_id == current_user.id,
+            QuizAttempt.is_correct == True,
+        )
+        .count()
+    )
+    
+    overall_accuracy = round(correct / attempts, 3) if attempts > 0 else 0.0
+
+    # Mastery progress
+    mastery_records = (
+        db.query(TopicMastery)
+        .filter(TopicMastery.user_id == current_user.id)
+        .all()
+    )
+    
+    practiced = [m for m in mastery_records if m.attempts > 0]
+    avg_mastery = round(
+        sum(m.mastery_score for m in practiced) / len(practiced), 1
+    ) if practiced else 0.0
+    
+    strong_topics = [m.topic for m in practiced if m.mastery_score >= 75][:5]
+    weak_topics = [
+        m.topic for m in sorted(
+            [m for m in practiced if m.mastery_score < 50],
+            key=lambda x: x.mastery_score
+        )
+    ][:5]
+
+    # Manual vs Automatic comparison (last 30 days)
+    cutoff = datetime.utcnow() - timedelta(days=30)
+    
+    mode_attempts = (
+        db.query(
+            QuizAttempt.difficulty_mode,
+            QuizAttempt.is_correct,
+            QuizAttempt.hint_used,
+            QuizAttempt.response_time,
+        )
+        .filter(
+            QuizAttempt.user_id == current_user.id,
+            QuizAttempt.created_at >= cutoff,
+        )
+        .all()
+    )
+    
+    manual_mode = [a for a in mode_attempts if a.difficulty_mode == "manual"]
+    auto_mode = [a for a in mode_attempts if a.difficulty_mode == "automatic"]
+    
+    manual_stats = {
+        "attempts": len(manual_mode),
+        "accuracy": round(
+            sum(1 for a in manual_mode if a.is_correct) / len(manual_mode), 3
+        ) if manual_mode else None,
+        "hint_rate": round(
+            sum(1 for a in manual_mode if a.hint_used) / len(manual_mode), 3
+        ) if manual_mode else None,
+        "avg_time": round(
+            sum(a.response_time or 0 for a in manual_mode) / len(manual_mode), 2
+        ) if manual_mode else None,
+    }
+    
+    auto_stats = {
+        "attempts": len(auto_mode),
+        "accuracy": round(
+            sum(1 for a in auto_mode if a.is_correct) / len(auto_mode), 3
+        ) if auto_mode else None,
+        "hint_rate": round(
+            sum(1 for a in auto_mode if a.hint_used) / len(auto_mode), 3
+        ) if auto_mode else None,
+        "avg_time": round(
+            sum(a.response_time or 0 for a in auto_mode) / len(auto_mode), 2
+        ) if auto_mode else None,
+    }
+
+    # Session consistency
+    sessions = (
+        db.query(LearningSession)
+        .filter(
+            LearningSession.user_id == current_user.id,
+            LearningSession.started_at >= cutoff,
+        )
+        .all()
+    )
+    
+    completed_sessions = [s for s in sessions if s.ended_at is not None]
+    avg_session_accuracy = round(
+        sum(s.accuracy for s in completed_sessions) / len(completed_sessions), 3
+    ) if completed_sessions else None
+
+    # Generate insights
+    insights = []
+    
+    if manual_stats["attempts"] >= 10 and auto_stats["attempts"] >= 10:
+        acc_diff = (auto_stats["accuracy"] or 0) - (manual_stats["accuracy"] or 0)
+        if acc_diff > 0.05:
+            insights.append("Automatic difficulty mode shows higher accuracy - continue using it.")
+        elif acc_diff < -0.05:
+            insights.append("Manual difficulty mode shows higher accuracy - try adjusting automatic settings.")
+        else:
+            insights.append("Performance is similar between manual and automatic modes.")
+    elif manual_stats["attempts"] < 10 and auto_stats["attempts"] < 10:
+        insights.append("Continue practising to unlock more learning insights.")
+    else:
+        insights.append("Try both difficulty modes to get personalized comparison insights.")
+    
+    if weak_topics:
+        insights.append(f"Focus recommended on: {', '.join(weak_topics[:3])}.")
+    
+    if avg_mastery >= 70:
+        insights.append("Strong overall mastery - consider exploring advanced topics.")
+    elif avg_mastery >= 40:
+        insights.append("Good progress - continue consistent practice.")
+    else:
+        insights.append("Early learning stage - focus on fundamentals.")
+
+    result = {
+        "overall": {
+            "attempts": attempts,
+            "accuracy": overall_accuracy,
+            "avg_mastery": avg_mastery,
+            "topics_practiced": len(practiced),
+        },
+        "topics": {
+            "strong": strong_topics,
+            "weak": weak_topics,
+        },
+        "mode_comparison": {
+            "manual": manual_stats,
+            "automatic": auto_stats,
+            "has_sufficient_data": manual_stats["attempts"] >= 10 and auto_stats["attempts"] >= 10,
+        },
+        "consistency": {
+            "completed_sessions": len(completed_sessions),
+            "avg_session_accuracy": avg_session_accuracy,
+        },
+        "insights": insights,
+    }
+
+    cache_set(cache_key, result, ttl=60)
+    return result

@@ -321,6 +321,17 @@ class QuizAttempt(Base):
         default=0,
     )
 
+    # Manual vs automatic mode tracking
+    difficulty_mode = Column(
+        String(20),
+        default="manual",
+    )
+
+    rl_recommended_difficulty = Column(
+        String(20),
+        nullable=True,
+    )
+
     created_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -339,6 +350,99 @@ class QuizAttempt(Base):
     question = relationship(
         "Question",
     )
+
+
+# =============================================================================
+# LEARNING SESSIONS (for proper RL evaluation)
+# =============================================================================
+
+class LearningSession(Base):
+    """
+    Tracks a contiguous learning session for RL evaluation.
+    A session groups related quiz attempts for comparing manual vs automatic modes.
+    """
+
+    __tablename__ = "learning_sessions"
+
+    __table_args__ = (
+        Index("ix_lssession_user_created", "user_id", "created_at"),
+        Index("ix_lssession_user_mode", "user_id", "difficulty_mode"),
+    )
+
+    id = Column(
+        Integer,
+        primary_key=True,
+        index=True,
+    )
+
+    user_id = Column(
+        Integer,
+        ForeignKey(
+            "users.id",
+            ondelete="CASCADE",
+        ),
+        nullable=False,
+        index=True,
+    )
+
+    topic = Column(
+        String(100),
+        nullable=True,
+        index=True,
+    )
+
+    difficulty_mode = Column(
+        String(20),
+        default="manual",
+    )
+
+    # Session metrics
+    questions_attempted = Column(
+        Integer,
+        default=0,
+    )
+
+    correct = Column(
+        Integer,
+        default=0,
+    )
+
+    accuracy = Column(
+        Float,
+        default=0.0,
+    )
+
+    total_time = Column(
+        Float,
+        default=0.0,
+    )
+
+    mastery_before = Column(
+        Float,
+        nullable=True,
+    )
+
+    mastery_after = Column(
+        Float,
+        nullable=True,
+    )
+
+    started_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
+
+    ended_at = Column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    created_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
+
+
 # =============================================================================
 # TOPIC MASTERY TRACKING
 # =============================================================================
@@ -531,6 +635,25 @@ class RLState(Base):
     learning_stage = Column(
         String(50),
         default="Bootstrapping",
+    )
+
+    # ---------------------------------------------------------
+    # Policy Versioning (for safe migration of state representation)
+    # ---------------------------------------------------------
+
+    state_encoder_version = Column(
+        String(20),
+        default="v2",
+    )
+
+    reward_function_version = Column(
+        String(20),
+        default="v1",
+    )
+
+    policy_version = Column(
+        String(20),
+        default="v1",
     )
 
     # ---------------------------------------------------------

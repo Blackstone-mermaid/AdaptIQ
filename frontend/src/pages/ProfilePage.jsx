@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react'
 import { useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { authAPI, phi3API, analyticsAPI } from '../services/api'
+import { authAPI, phi3API, analyticsAPI, quizAPI } from '../services/api'
 import toast from 'react-hot-toast'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   User, X, Sparkles, Save, Brain, SlidersHorizontal,
   Trophy, Flame, Target, BookOpen, Award, Bell, Calendar, Lock,
+  TrendingUp, AlertCircle, CheckCircle, Zap,
 } from 'lucide-react'
 import { PageHeader, Card, Button, StatCard, Badge, ThemeToggle } from '../components/ui'
 import { ProfileJourneyArt, FlameMark, TrophyMark, BadgeMark, TargetMark } from '../components/illustrations'
@@ -42,6 +43,7 @@ export default function ProfilePage() {
   const [validating, setValidating] = useState(false)
   const [saving, setSaving] = useState(false)
   const [summary, setSummary] = useState(null)
+  const [learningProgress, setLearningProgress] = useState(null)
   const [prefs, setPrefs] = useState({
     daily_minutes: user?.daily_minutes || 30,
     learning_goal: user?.learning_goal || null,
@@ -55,6 +57,7 @@ export default function ProfilePage() {
 
   useEffect(() => {
     analyticsAPI.getSummary().then(r => setSummary(r.data)).catch(() => {})
+    quizAPI.getLearningProgress().then(r => setLearningProgress(r.data)).catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -219,6 +222,109 @@ export default function ProfilePage() {
                 )
               })}
             </div>
+          </Card>
+
+          {/* Learning Progress & Insights */}
+          <Card style={{ marginBottom:'1.25rem' }}>
+            <div style={{ fontSize:'1rem', fontWeight:700, color:'var(--text)', marginBottom:'1rem', display:'flex', alignItems:'center', gap:8 }}>
+              <TrendingUp size={17} color="var(--primary)"/> Learning Progress & Insights
+            </div>
+
+            {learningProgress ? (
+              <>
+                {/* Overall Progress */}
+                <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(140px, 1fr))', gap:12, marginBottom:'1.2rem' }}>
+                  <div style={{ padding:'12px', borderRadius:12, background:'var(--bg)', border:'1px solid var(--border)' }}>
+                    <div style={{ fontSize:'0.73rem', color:'var(--text-muted)', marginBottom:4 }}>Questions Answered</div>
+                    <div style={{ fontSize:'1.2rem', fontWeight:700, color:'var(--text)' }}>{learningProgress.overall.attempts}</div>
+                  </div>
+                  <div style={{ padding:'12px', borderRadius:12, background:'var(--bg)', border:'1px solid var(--border)' }}>
+                    <div style={{ fontSize:'0.73rem', color:'var(--text-muted)', marginBottom:4 }}>Overall Accuracy</div>
+                    <div style={{ fontSize:'1.2rem', fontWeight:700, color:'var(--text)' }}>{Math.round(learningProgress.overall.accuracy * 100)}%</div>
+                  </div>
+                  <div style={{ padding:'12px', borderRadius:12, background:'var(--bg)', border:'1px solid var(--border)' }}>
+                    <div style={{ fontSize:'0.73rem', color:'var(--text-muted)', marginBottom:4 }}>Avg Mastery</div>
+                    <div style={{ fontSize:'1.2rem', fontWeight:700, color:'var(--text)' }}>{learningProgress.overall.avg_mastery}%</div>
+                  </div>
+                  <div style={{ padding:'12px', borderRadius:12, background:'var(--bg)', border:'1px solid var(--border)' }}>
+                    <div style={{ fontSize:'0.73rem', color:'var(--text-muted)', marginBottom:4 }}>Topics Practiced</div>
+                    <div style={{ fontSize:'1.2rem', fontWeight:700, color:'var(--text)' }}>{learningProgress.overall.topics_practiced}</div>
+                  </div>
+                </div>
+
+                {/* Mode Comparison */}
+                {learningProgress.mode_comparison.has_sufficient_data ? (
+                  <div style={{ marginBottom:'1.2rem' }}>
+                    <div style={{ fontSize:'0.82rem', fontWeight:650, color:'var(--text)', marginBottom:8 }}>Manual vs Automatic Difficulty</div>
+                    <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(200px, 1fr))', gap:10 }}>
+                      <div style={{ padding:'10px 14px', borderRadius:12, background:'var(--surface-alt)', border:'1px solid var(--border)' }}>
+                        <div style={{ fontSize:'0.76rem', color:'var(--text-muted)', marginBottom:4 }}>Manual Mode</div>
+                        <div style={{ fontSize:'0.86rem', fontWeight:600, color:'var(--text)' }}>
+                          {Math.round((learningProgress.mode_comparison.manual.accuracy || 0) * 100)}% accuracy
+                        </div>
+                        <div style={{ fontSize:'0.73rem', color:'var(--text-muted)', marginTop:2 }}>
+                          {learningProgress.mode_comparison.manual.attempts} attempts
+                        </div>
+                      </div>
+                      <div style={{ padding:'10px 14px', borderRadius:12, background:'var(--surface-alt)', border:'1px solid var(--border)' }}>
+                        <div style={{ fontSize:'0.76rem', color:'var(--text-muted)', marginBottom:4 }}>Automatic Mode</div>
+                        <div style={{ fontSize:'0.86rem', fontWeight:600, color:'var(--text)' }}>
+                          {Math.round((learningProgress.mode_comparison.automatic.accuracy || 0) * 100)}% accuracy
+                        </div>
+                        <div style={{ fontSize:'0.73rem', color:'var(--text-muted)', marginTop:2 }}>
+                          {learningProgress.mode_comparison.automatic.attempts} attempts
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ padding:'12px 14px', borderRadius:12, background:'var(--info-tint)', border:'1px solid var(--border)', marginBottom:'1.2rem', fontSize:'0.8rem', color:'var(--text-muted)' }}>
+                    <Zap size={14} style={{ verticalAlign:'text-bottom', marginRight:6 }}/>
+                    Continue practising in both difficulty modes to unlock personalized comparison insights.
+                  </div>
+                )}
+
+                {/* Topics */}
+                <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(200px, 1fr))', gap:12, marginBottom:'1.2rem' }}>
+                  {learningProgress.topics.strong.length > 0 && (
+                    <div>
+                      <div style={{ fontSize:'0.75rem', fontWeight:650, color:'var(--text-muted)', marginBottom:6 }}>Strong Topics</div>
+                      <div style={{ display:'flex', flexWrap:'wrap', gap:6 }}>
+                        {learningProgress.topics.strong.map(t => (
+                          <Badge key={t} tone="success">{t}</Badge>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {learningProgress.topics.weak.length > 0 && (
+                    <div>
+                      <div style={{ fontSize:'0.75rem', fontWeight:650, color:'var(--text-muted)', marginBottom:6 }}>Needs Practice</div>
+                      <div style={{ display:'flex', flexWrap:'wrap', gap:6 }}>
+                        {learningProgress.topics.weak.map(t => (
+                          <Badge key={t} tone="warning">{t}</Badge>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Insights */}
+                <div style={{ padding:'12px 14px', borderRadius:12, background:'var(--lavender)', border:'1px solid var(--border)' }}>
+                  <div style={{ fontSize:'0.82rem', fontWeight:650, color:'var(--text)', marginBottom:8, display:'flex', alignItems:'center', gap:6 }}>
+                    <Brain size={14} color="var(--primary)"/> Personalized Insights
+                  </div>
+                  <ul style={{ margin:0, paddingLeft:18, fontSize:'0.8rem', color:'var(--text)', lineHeight:1.6 }}>
+                    {learningProgress.insights.map((insight, i) => (
+                      <li key={i}>{insight}</li>
+                    ))}
+                  </ul>
+                </div>
+              </>
+            ) : (
+              <div style={{ padding:'2rem', textAlign:'center', color:'var(--text-muted)', fontSize:'0.85rem' }}>
+                Loading learning progress...
+              </div>
+            )}
           </Card>
 
           {/* Focus Subjects */}
