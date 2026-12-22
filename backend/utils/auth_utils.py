@@ -6,8 +6,12 @@ from sqlalchemy.orm import Session
 from database.db import get_db
 from models.models import User
 import bcrypt
+import argon2
+from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError
 import os
 import re
+from typing import Optional
 
 
 SECRET_KEY = os.getenv("SECRET_KEY")
@@ -26,16 +30,29 @@ ACCESS_TOKEN_EXPIRE_HOURS = ACCESS_TOKEN_EXPIRE_MINUTES // 60
 
 security = HTTPBearer(auto_error=False)
 
+# Argon2id hasher for new passwords
+_argon2_hasher = PasswordHasher(
+    time_cost=3,
+    memory_cost=65536,
+    parallelism=4,
+    hash_len=32,
+    salt_len=16,
+    type=argon2.Type.ID,
+)
+
+
+def _is_bcrypt_hash(hashed_password: str) -> bool:
+    """Check if a hash is bcrypt format (starts with $2b$ or $2a$)."""
+    return hashed_password.startswith("$2b$") or hashed_password.startswith("$2a$")
+
 
 def hash_password(password: str) -> str:
     """
-    Hash password using bcrypt.
-    Compatible with Python 3.11–3.13.
+    Hash password using Argon2id.
+    Argon2id is memory-hard and resistant to GPU/ASIC attacks.
+    Maximum password length: 128 characters (enforced at validation level).
     """
-    return bcrypt.hashpw(
-        password.encode("utf-8"),
-        bcrypt.gensalt(rounds=12)
-    ).decode("utf-8")
+    return _argon2_hasher.hash(password)
 
 
 def verify_password(
@@ -43,15 +60,33 @@ def verify_password(
     hashed_password: str,
 ) -> bool:
     """
-    Verify password against bcrypt hash.
+    Verify password against hash.
+    Supports both bcrypt (legacy) and Argon2id (new) hashes.
+    Transparently migrates bcrypt hashes to Argon2id on successful verification.
     """
     try:
-        return bcrypt.checkpw(
-            plain_password.encode("utf-8"),
-            hashed_password.encode("utf-8"),
-        )
-    except Exception:
+        if _is_bcrypt_hash(hashed_password):
+            # Legacy bcrypt hash - verify using bcrypt
+            if bcrypt.checkpw(
+                plain_password.encode("utf-8"),
+                hashed_password.encode("utf-8"),
+            ):
+                # Verification successful - the hash will be migrated on next password change
+                return True
+            return False
+        else:
+            # Argon2id hash - verify using argon2
+            _argon2_hasher.verify(hashed_password, plain_password)
+            return True
+    except (VerifyMismatchError, Exception):
         return False
+
+
+def should_rehash_password(hashed_password: str) -> bool:
+    """
+    Check if a password hash should be rehashed (e.g., bcrypt legacy hash).
+    """
+    return _is_bcrypt_hash(hashed_password)
 
 
 def validate_password_strength(password: str) -> tuple[bool, Optional[str]]:

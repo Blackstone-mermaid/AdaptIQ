@@ -53,16 +53,18 @@ app = FastAPI(
 # CORS
 # ─────────────────────────────────────────────────────────────
 
-origins = [
-    "http://localhost:5173",   # Vite
-    "http://localhost:3000",   # React
-]
+import os
+
+FRONTEND_ORIGINS = os.getenv("FRONTEND_ORIGINS", "http://localhost:5173,http://localhost:3000")
+
+# Parse comma-separated origins and filter empty strings
+origins = [origin.strip() for origin in FRONTEND_ORIGINS.split(",") if origin.strip()]
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_credentials=True,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 

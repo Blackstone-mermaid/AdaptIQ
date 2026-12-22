@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import toast from 'react-hot-toast'
-import { Brain, Eye, EyeOff, Chrome, Github } from 'lucide-react'
+import { Eye, EyeOff } from 'lucide-react'
 import Mascot from '../components/Mascot'
 
 export default function LoginPage() {
@@ -36,21 +36,6 @@ export default function LoginPage() {
         </div>
 
         <div style={{ background: 'var(--surface)', borderRadius: 20, padding: '2rem', boxShadow: 'var(--shadow-lift)', border:'1px solid var(--border)' }}>
-          <div style={{display:'flex',flexDirection:'column',gap:8,marginBottom:'1.1rem'}}>
-            <button type="button" onClick={()=>toast('Social sign-in is coming soon — use email for now')}
-              style={{width:'100%',padding:'10px',background:'var(--surface)',border:'1px solid var(--border)',borderRadius:10,fontSize:'0.85rem',fontWeight:600,color:'var(--text)',cursor:'pointer',fontFamily:'Inter,sans-serif',display:'flex',alignItems:'center',justifyContent:'center',gap:8}}>
-              <Chrome size={16}/> Continue with Google
-            </button>
-            <button type="button" onClick={()=>toast('Social sign-in is coming soon — use email for now')}
-              style={{width:'100%',padding:'10px',background:'var(--surface)',border:'1px solid var(--border)',borderRadius:10,fontSize:'0.85rem',fontWeight:600,color:'var(--text)',cursor:'pointer',fontFamily:'Inter,sans-serif',display:'flex',alignItems:'center',justifyContent:'center',gap:8}}>
-              <Github size={16}/> Continue with GitHub
-            </button>
-            <div style={{display:'flex',alignItems:'center',gap:10,margin:'0.3rem 0'}}>
-              <div style={{flex:1,height:1,background:'var(--border)'}}/>
-              <span style={{fontSize:'0.72rem',color:'var(--text-faint)',fontWeight:600}}>OR</span>
-              <div style={{flex:1,height:1,background:'var(--border)'}}/>
-            </div>
-          </div>
           <form onSubmit={handle}>
             <div style={{ marginBottom: '1rem' }}>
               <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6 }}>Email</label>

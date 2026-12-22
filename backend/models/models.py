@@ -19,6 +19,142 @@ from database.db import Base
 
 
 # =============================================================================
+# CANONICAL SUBJECTS AND TOPICS
+# =============================================================================
+
+class CanonicalSubject(Base):
+    """
+    Canonical registry of supported subjects.
+    Validates subject names across the application.
+    """
+    __tablename__ = "canonical_subjects"
+
+    id = Column(
+        Integer,
+        primary_key=True,
+        index=True,
+    )
+
+    name = Column(
+        String(100),
+        unique=True,
+        nullable=False,
+        index=True,
+    )
+
+    slug = Column(
+        String(100),
+        unique=True,
+        nullable=False,
+        index=True,
+    )
+
+    description = Column(
+        Text,
+        nullable=True,
+    )
+
+    category = Column(
+        String(50),
+        nullable=True,
+    )
+
+    is_active = Column(
+        Boolean,
+        default=True,
+        index=True,
+    )
+
+    created_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
+
+    updated_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    # Relationships
+    topics = relationship(
+        "CanonicalTopic",
+        back_populates="subject",
+        cascade="all, delete-orphan",
+    )
+
+
+class CanonicalTopic(Base):
+    """
+    Canonical registry of supported topics within subjects.
+    Validates topic names and their subject associations.
+    """
+    __tablename__ = "canonical_topics"
+
+    id = Column(
+        Integer,
+        primary_key=True,
+        index=True,
+    )
+
+    subject_id = Column(
+        Integer,
+        ForeignKey("canonical_subjects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    name = Column(
+        String(100),
+        nullable=False,
+    )
+
+    slug = Column(
+        String(100),
+        nullable=False,
+    )
+
+    description = Column(
+        Text,
+        nullable=True,
+    )
+
+    difficulty_level = Column(
+        String(20),
+        nullable=True,
+    )
+
+    is_active = Column(
+        Boolean,
+        default=True,
+        index=True,
+    )
+
+    created_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
+
+    updated_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    # Relationships
+    subject = relationship(
+        "CanonicalSubject",
+        back_populates="topics",
+    )
+
+    # Unique constraint: topic name must be unique within a subject
+    __table_args__ = (
+        UniqueConstraint("subject_id", "name", name="uq_subject_topic_name"),
+        UniqueConstraint("subject_id", "slug", name="uq_subject_topic_slug"),
+    )
+
+
+# =============================================================================
 # USER
 # =============================================================================
 
@@ -330,6 +466,13 @@ class QuizAttempt(Base):
     rl_recommended_difficulty = Column(
         String(20),
         nullable=True,
+    )
+
+    # Idempotency token for duplicate submission prevention
+    client_token = Column(
+        String(100),
+        nullable=True,
+        index=True,
     )
 
     created_at = Column(

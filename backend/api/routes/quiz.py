@@ -411,7 +411,36 @@ def submit_answer(
     - spaced repetition
     - XP progression
     - RL analytics
+    - Idempotency for duplicate submissions
     """
+
+    # Check for duplicate submission using client_token
+    if payload.client_token:
+        existing_attempt = (
+            db.query(QuizAttempt)
+            .filter(
+                QuizAttempt.user_id == current_user.id,
+                QuizAttempt.question_id == payload.question_id,
+                QuizAttempt.client_token == payload.client_token,
+            )
+            .first()
+        )
+        if existing_attempt:
+            # Return the existing result for idempotency
+            return AnswerResult(
+                correct=existing_attempt.is_correct,
+                correct_answer=existing_attempt.correct_answer,
+                explanation=existing_attempt.explanation,
+                xp_earned=existing_attempt.xp_earned,
+                next_difficulty=existing_attempt.next_difficulty,
+                rl_action=existing_attempt.rl_action,
+                rl_reason=existing_attempt.rl_reason,
+                mastery_score=existing_attempt.mastery_after,
+                learning_stage=existing_attempt.learning_stage,
+                policy_confidence=existing_attempt.policy_confidence,
+                avg_reward=existing_attempt.avg_reward,
+                user=UserOut.model_validate(current_user),
+            )
 
     question = (
         db.query(Question)
@@ -952,6 +981,9 @@ def submit_answer(
         # RL decision tracking
         difficulty_mode=difficulty_mode,
         rl_recommended_difficulty=rl_recommended_difficulty,
+
+        # Idempotency token
+        client_token=payload.client_token,
     )
 
     db.add(attempt)

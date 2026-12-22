@@ -210,6 +210,8 @@ class AnswerSubmit(BaseModel):
 
     hint_used: bool = False
 
+    client_token: Optional[str] = None  # Idempotency key for duplicate submission prevention
+
 
 class AnswerResult(BaseModel):
     correct: bool

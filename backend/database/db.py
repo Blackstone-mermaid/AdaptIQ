@@ -172,6 +172,20 @@ def create_tables():
     except Exception as e:
         print(f"learning_sessions table creation skipped: {e}")
 
+    # Ensure canonical_subjects and canonical_topics tables exist
+    try:
+        with engine.begin() as conn:
+            for stmt in CANONICAL_TABLE_STATEMENTS:
+                conn.execute(text(stmt))
+            # Create indexes for canonical tables
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_canonical_subjects_active ON canonical_subjects (is_active)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_canonical_subjects_slug ON canonical_subjects (slug)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_canonical_topics_subject ON canonical_topics (subject_id)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_canonical_topics_active ON canonical_topics (is_active)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_canonical_topics_slug ON canonical_topics (slug)"))
+    except Exception as e:
+        print(f"canonical tables creation skipped: {e}")
+
 
 # ============================================================
 # Indexes (safe on existing tables: IF NOT EXISTS)
@@ -202,6 +216,13 @@ INDEX_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS ix_content_room ON learning_content (topic_room_id)",
     # learning_resources - RAG index building
     "CREATE INDEX IF NOT EXISTS ix_resources_room ON learning_resources (topic_room_id)",
+    # canonical_subjects - subject validation
+    "CREATE INDEX IF NOT EXISTS ix_canonical_subjects_active ON canonical_subjects (is_active)",
+    "CREATE INDEX IF NOT EXISTS ix_canonical_subjects_slug ON canonical_subjects (slug)",
+    # canonical_topics - topic validation
+    "CREATE INDEX IF NOT EXISTS ix_canonical_topics_subject ON canonical_topics (subject_id)",
+    "CREATE INDEX IF NOT EXISTS ix_canonical_topics_active ON canonical_topics (is_active)",
+    "CREATE INDEX IF NOT EXISTS ix_canonical_topics_slug ON canonical_topics (slug)",
 ]
 
 
@@ -264,6 +285,14 @@ COLUMN_MIGRATIONS = [
     ("rl_states", "policy_version", "VARCHAR(20) DEFAULT 'v1'"),
     ("quiz_attempts", "difficulty_mode", "VARCHAR(20) DEFAULT 'manual'"),
     ("quiz_attempts", "rl_recommended_difficulty", "VARCHAR(20)"),
+    ("quiz_attempts", "client_token", "VARCHAR(100)"),
+]
+
+
+# Canonical tables for subject/topic validation
+CANONICAL_TABLE_STATEMENTS = [
+    "CREATE TABLE IF NOT EXISTS canonical_subjects (id INTEGER PRIMARY KEY, name VARCHAR(100) UNIQUE NOT NULL, slug VARCHAR(100) UNIQUE NOT NULL, description TEXT, category VARCHAR(50), is_active BOOLEAN DEFAULT 1, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+    "CREATE TABLE IF NOT EXISTS canonical_topics (id INTEGER PRIMARY KEY, subject_id INTEGER NOT NULL, name VARCHAR(100) NOT NULL, slug VARCHAR(100) NOT NULL, description TEXT, difficulty_level VARCHAR(20), is_active BOOLEAN DEFAULT 1, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (subject_id) REFERENCES canonical_subjects(id) ON DELETE CASCADE, UNIQUE(subject_id, name), UNIQUE(subject_id, slug))",
 ]
 
 

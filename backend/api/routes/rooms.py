@@ -469,12 +469,26 @@ async def upload_resource(
             f"Unsupported file type '{ext}'. Allowed: {', '.join(sorted(ALLOWED_EXT))}",
         )
 
-    data = await file.read()
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(400, "File too large (max 15 MB)")
-    if not data:
+    # Check file size before reading entire file into memory
+    # Read in chunks to validate size
+    chunk_size = 65536  # 64KB chunks
+    total_size = 0
+    chunks = []
+    
+    while True:
+        chunk = await file.read(chunk_size)
+        if not chunk:
+            break
+        total_size += len(chunk)
+        if total_size > MAX_UPLOAD_BYTES:
+            raise HTTPException(400, f"File too large (max {MAX_UPLOAD_BYTES // (1024*1024)} MB)")
+        chunks.append(chunk)
+    
+    if total_size == 0:
         raise HTTPException(400, "Empty file")
-
+    
+    data = b"".join(chunks)
+    
     text = _extract_text(filename, data)
     if not text.strip():
         raise HTTPException(
@@ -526,17 +540,31 @@ async def upload_resources_batch(
 
     results = []
     any_ok = False
+    chunk_size = 65536  # 64KB chunks
+    
     for f in files:
         filename = f.filename or "upload"
         ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
         try:
             if ext not in ALLOWED_EXT:
                 raise ValueError(f"unsupported type '{ext}'")
-            data = await f.read()
-            if len(data) > MAX_UPLOAD_BYTES:
-                raise ValueError("file too large (max 15 MB)")
-            if not data:
+            
+            # Read file in chunks to validate size before full read
+            total_size = 0
+            chunks = []
+            while True:
+                chunk = await f.read(chunk_size)
+                if not chunk:
+                    break
+                total_size += len(chunk)
+                if total_size > MAX_UPLOAD_BYTES:
+                    raise ValueError(f"file too large (max {MAX_UPLOAD_BYTES // (1024*1024)} MB)")
+                chunks.append(chunk)
+            
+            if total_size == 0:
                 raise ValueError("empty file")
+            
+            data = b"".join(chunks)
             text = _extract_text(filename, data)
             if not text.strip():
                 raise ValueError("no readable text (scanned images unsupported)")
