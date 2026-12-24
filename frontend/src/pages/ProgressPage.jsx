@@ -61,12 +61,12 @@ export default function ProgressPage() {
         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start', marginBottom:'1.2rem', flexWrap:'wrap', gap:12 }}>
           <div>
             <div style={{ fontSize:'0.72rem', fontWeight:700, opacity:0.75, textTransform:'uppercase', letterSpacing:'0.06em', marginBottom:4 }}>Current Level</div>
-            <div style={{ fontSize:'2.15rem', fontWeight:800, lineHeight:1, fontFamily:"'Plus Jakarta Sans',sans-serif" }}>Level {level}</div>
+            <div style={{ fontSize:'2.15rem', fontWeight:800, lineHeight:1, fontFamily:"'Sora',sans-serif" }}>Level {level}</div>
             <div style={{ fontSize:'0.95rem', opacity:0.88, marginTop:4 }}>{levelTitle}</div>
           </div>
           <div style={{ textAlign:'right' }}>
             <div style={{ fontSize:'0.72rem', opacity:0.75, marginBottom:4 }}>Total XP</div>
-            <div style={{ fontSize:'1.85rem', fontWeight:800, fontFamily:"'Plus Jakarta Sans',sans-serif" }}>{xp.toLocaleString()}</div>
+            <div style={{ fontSize:'1.85rem', fontWeight:800, fontFamily:"'Sora',sans-serif" }}>{xp.toLocaleString()}</div>
             <div style={{ fontSize:'0.76rem', opacity:0.8, marginTop:2 }}>{Math.max(0, xpForLevel - xp)} XP to {nextTitle}</div>
           </div>
         </div>
@@ -129,7 +129,7 @@ export default function ProgressPage() {
 
       {/* Subject Mastery */}
       <Card>
-        <div style={{ fontSize:'1.02rem', fontWeight:700, color:'var(--text)', marginBottom:'1rem', fontFamily:"'Plus Jakarta Sans',sans-serif" }}>Subject Mastery</div>
+        <div style={{ fontSize:'1.02rem', fontWeight:700, color:'var(--text)', marginBottom:'1rem', fontFamily:"'Sora',sans-serif" }}>Subject Mastery</div>
         {mastery.filter(m=>m.attempts>0).length === 0 ? (
           <p style={{ color:'var(--text-faint)', fontSize:'0.83rem', margin:0 }}>Complete quizzes to see your mastery levels here!</p>
         ) : (

@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import math
 import re
+import hashlib
+import os
 from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -27,7 +29,8 @@ CHUNK_OVERLAP = 120
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 # tiny in-process cache: topic_room_id -> (corpus_version, index)
-_INDEX_CACHE: Dict[int, Tuple[int, Dict[str, Any]]] = {}
+_INDEX_CACHE: Dict[int, Tuple[str, Dict[str, Any]]] = {}
+_DENSE_CACHE: Dict[int, Tuple[str, Dict[str, Any]]] = {}
 
 STOPWORDS = {
     "the", "a", "an", "and", "or", "but", "in", "on", "at", "to", "for",
@@ -242,7 +245,11 @@ def build_index(db, topic_room_id: int) -> Dict[str, Any]:
 
     vectors, idf = _tfidf([c["text"] for c in chunks]) if chunks else ([], {})
 
-    version = sum(len(d["text"]) for d in docs)
+    canonical = "\n".join(
+        f"{d['source']}|{d.get('section','')}|{d['text']}"
+        for d in docs
+    )
+    version = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     return {"chunks": chunks, "vectors": vectors, "idf": idf, "version": version}
 
 
@@ -250,7 +257,7 @@ def get_index(db, topic_room_id: int) -> Dict[str, Any]:
     cached = _INDEX_CACHE.get(topic_room_id)
     if cached:
         idx = build_index(db, topic_room_id)
-        if idx["version"] == cached[1]["version"] and len(idx["chunks"]) == len(cached[1]["chunks"]):
+        if idx["version"] == cached[1]["version"]:
             return cached[1]
     idx = build_index(db, topic_room_id)
     _INDEX_CACHE[topic_room_id] = (topic_room_id, idx)
@@ -261,7 +268,14 @@ def invalidate_index(topic_room_id: int) -> None:
     _INDEX_CACHE.pop(topic_room_id, None)
 
 
-def retrieve(db, topic_room_id: int, query: str, k: int = 4, method: str = "semantic") -> List[Dict[str, Any]]:
+def retrieve(
+    db,
+    topic_room_id: int,
+    query: str,
+    k: int = 4,
+    method: str = "semantic",
+    user_id: Optional[int] = None,
+) -> List[Dict[str, Any]]:
     """
     Return the top-k most relevant chunks for a query.
     
@@ -270,6 +284,15 @@ def retrieve(db, topic_room_id: int, query: str, k: int = 4, method: str = "sema
     - bm25: BM25 ranking for keyword matching
     - hybrid: Reciprocal Rank Fusion of both methods
     """
+    if user_id is not None:
+        from models.models import TopicRoom
+        owned = db.query(TopicRoom).filter(
+            TopicRoom.id == topic_room_id,
+            TopicRoom.user_id == user_id,
+        ).first()
+        if not owned:
+            return []
+
     idx = get_index(db, topic_room_id)
     chunks = idx["chunks"]
     if not chunks:
@@ -277,12 +300,51 @@ def retrieve(db, topic_room_id: int, query: str, k: int = 4, method: str = "sema
 
     if method == "bm25":
         return _retrieve_bm25(chunks, idx["idf"], query, k)
+    if method == "dense":
+        dense = _dense_results(topic_room_id, chunks, query, k)
+        return dense
+    if method == "hybrid_rerank":
+        candidate_limit = int(os.getenv("RAG_RERANK_CANDIDATES", str(max(k * 3, 20))))
+        candidates = retrieve(db, topic_room_id, query, candidate_limit, "hybrid", user_id)
+        from ai.reranker import CrossEncoderReranker
+        reranked = CrossEncoderReranker().rerank(query, candidates)
+        return reranked[:k]
     elif method == "hybrid":
-        semantic_results = _retrieve_semantic(chunks, idx["vectors"], idx["idf"], query, k * 2)
+        dense_results = _dense_results(topic_room_id, chunks, query, k * 2)
         bm25_results = _retrieve_bm25(chunks, idx["idf"], query, k * 2)
-        return _reciprocal_rank_fusion(semantic_results, bm25_results, k)
+        return _reciprocal_rank_fusion(dense_results, bm25_results, k)
     else:
         return _retrieve_semantic(chunks, idx["vectors"], idx["idf"], query, k)
+
+
+def _dense_results(topic_room_id: int, chunks: list[dict], query: str, k: int) -> list[dict]:
+    from ai.dense_retrieval import EmbeddingProvider, cosine_similarity
+
+    provider = EmbeddingProvider()
+    corpus = "\n".join(chunk["text"] for chunk in chunks)
+    version = hashlib.sha256(corpus.encode("utf-8")).hexdigest()
+    cached = _DENSE_CACHE.get(topic_room_id)
+    if cached and cached[0] == version:
+        vectors = cached[1]["vectors"]
+    else:
+        vectors = provider.embed([chunk["text"] for chunk in chunks])
+        _DENSE_CACHE[topic_room_id] = (version, {"vectors": vectors, "model": provider.model_info()})
+    query_vector = provider.embed([query])[0]
+    scored = [(cosine_similarity(query_vector, vector), index) for index, vector in enumerate(vectors)]
+    scored.sort(reverse=True)
+    out = []
+    for score, index in scored[:k]:
+        if score <= 0:
+            continue
+        out.append({
+            "score": round(score, 4),
+            "source": chunks[index]["source"],
+            "text": chunks[index]["text"],
+            "section": chunks[index].get("section"),
+            "metadata": chunks[index].get("metadata", {}),
+            "dense_model": provider.model_info(),
+        })
+    return out
 
 
 def _retrieve_semantic(chunks, vectors, idf, query: str, k: int) -> List[Dict[str, Any]]:

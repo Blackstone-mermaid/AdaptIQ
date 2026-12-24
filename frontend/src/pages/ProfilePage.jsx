@@ -1,13 +1,13 @@
 import { useState, useEffect } from 'react'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { authAPI, phi3API, analyticsAPI, quizAPI } from '../services/api'
+import { authAPI, phi3API, analyticsAPI, quizAPI, masteryAPI, recommendationsAPI } from '../services/api'
 import toast from 'react-hot-toast'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   User, X, Sparkles, Save, Brain, SlidersHorizontal,
   Trophy, Flame, Target, BookOpen, Award, Bell, Calendar, Lock,
-  TrendingUp, AlertCircle, CheckCircle, Zap,
+  TrendingUp, AlertCircle, CheckCircle,
 } from 'lucide-react'
 import { PageHeader, Card, Button, StatCard, Badge, ThemeToggle } from '../components/ui'
 import { ProfileJourneyArt, FlameMark, TrophyMark, BadgeMark, TargetMark } from '../components/illustrations'
@@ -38,12 +38,15 @@ const ACHIEVEMENTS = [
 export default function ProfilePage() {
   const { user, updateUser, syncSubjects } = useAuth()
   const settings = useLocation().pathname === '/settings'
+  const navigate = useNavigate()
   const [subjects, setSubjects] = useState(user?.focus_subjects || [])
   const [custom, setCustom] = useState('')
   const [validating, setValidating] = useState(false)
   const [saving, setSaving] = useState(false)
   const [summary, setSummary] = useState(null)
   const [learningProgress, setLearningProgress] = useState(null)
+  const [skillMastery, setSkillMastery] = useState([])
+  const [recommendations, setRecommendations] = useState([])
   const [prefs, setPrefs] = useState({
     daily_minutes: user?.daily_minutes || 30,
     learning_goal: user?.learning_goal || null,
@@ -58,6 +61,8 @@ export default function ProfilePage() {
   useEffect(() => {
     analyticsAPI.getSummary().then(r => setSummary(r.data)).catch(() => {})
     quizAPI.getLearningProgress().then(r => setLearningProgress(r.data)).catch(() => {})
+    masteryAPI.getSkills().then(r => setSkillMastery(r.data)).catch(() => setSkillMastery([]))
+    recommendationsAPI.getAll().then(r => setRecommendations(r.data || [])).catch(() => setRecommendations([]))
   }, [])
 
   useEffect(() => {
@@ -79,7 +84,7 @@ export default function ProfilePage() {
   }
 
   const prefChip = (active) => ({
-    padding:'8px 15px', borderRadius:12, cursor:'pointer', fontFamily:'Inter,sans-serif',
+    padding:'8px 15px', borderRadius:12, cursor:'pointer', fontFamily:'Source Sans 3,sans-serif',
     fontSize:'0.82rem', fontWeight: active ? 700 : 500, transition:'all 0.15s',
     border:`1.5px solid ${active ? 'var(--primary)' : 'var(--border)'}`,
     background: active ? 'var(--lavender)' : 'var(--surface)',
@@ -158,7 +163,7 @@ export default function ProfilePage() {
             </div>
             <div style={{ flex:1, minWidth:200 }}>
               <div style={{ display:'flex', alignItems:'center', gap:8, flexWrap:'wrap' }}>
-                <h2 style={{ margin:0, fontSize:'1.45rem', fontWeight:800, fontFamily:"'Plus Jakarta Sans',sans-serif" }}>{user?.username}</h2>
+                <h2 style={{ margin:0, fontSize:'1.45rem', fontWeight:800, fontFamily:"'Sora',sans-serif" }}>{user?.username}</h2>
                 <Badge tone="lavender">Level {level} · {levelTitle}</Badge>
               </div>
               <div style={{ fontSize:'0.86rem', color:'var(--text-muted)', marginTop:3 }}>{user?.email}</div>
@@ -232,6 +237,40 @@ export default function ProfilePage() {
 
             {learningProgress ? (
               <>
+                <div style={{ marginBottom:'1.2rem' }}>
+                  <div style={{ fontSize:'0.82rem', fontWeight:650, marginBottom:8 }}>Skill mastery estimates</div>
+                  {skillMastery.length === 0 ? (
+                    <div style={{ fontSize:'0.78rem', color:'var(--text-muted)' }}>No skill-labelled attempts yet.</div>
+                  ) : (
+                    <>
+                      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(220px,1fr))', gap:10 }}>
+                        {skillMastery.map(item => (
+                          <div key={item.skill_id} style={{ padding:'10px 14px', borderRadius:12, background:'var(--surface-alt)', border:'1px solid var(--border)' }}>
+                            <div style={{ fontWeight:650 }}>{item.skill}</div>
+                            <div style={{ fontSize:'0.86rem', marginTop:4 }}>{Math.round(item.mastery_probability * 100)}% estimated mastery</div>
+                            <div style={{ fontSize:'0.72rem', color:'var(--text-muted)', marginTop:3 }}>{item.attempts} attempts · {item.data_sufficiency} · trend {item.trend}</div>
+                            <div style={{ fontSize:'0.68rem', color:'var(--text-faint)', marginTop:3 }}>Estimate, not a guaranteed measure</div>
+                          </div>
+                        ))}
+                      </div>
+                      <div style={{ display:'flex', gap:12, flexWrap:'wrap', marginTop:10, fontSize:'0.78rem' }}>
+                        <span><strong>Strong concepts:</strong> {skillMastery.filter(x => x.mastery_probability >= 0.75).map(x => x.skill).join(', ') || 'Not enough evidence'}</span>
+                        <span><strong>Needs more practice:</strong> {skillMastery.filter(x => x.mastery_probability < 0.5).map(x => x.skill).join(', ') || 'None identified'}</span>
+                      </div>
+                    </>
+                  )}
+                </div>
+                {recommendations.length > 0 && (
+                  <div style={{ marginBottom:'1.2rem' }}>
+                    <div style={{ fontSize:'0.82rem', fontWeight:650, marginBottom:8 }}>Recommended activities</div>
+                    {recommendations.slice(0,3).map(item => (
+                      <button key={item.id} onClick={() => navigate(item.action_url || '/quiz')} style={{ width:'100%', textAlign:'left', padding:'10px 14px', borderRadius:12, background:'var(--surface-alt)', border:'1px solid var(--border)', marginBottom:8, cursor:'pointer' }}>
+                        <div style={{ fontWeight:650 }}>{item.topic} · {item.type}</div>
+                        <div style={{ fontSize:'0.75rem', color:'var(--text-muted)', marginTop:3 }}>{item.reason}</div>
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {/* Overall Progress */}
                 <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(140px, 1fr))', gap:12, marginBottom:'1.2rem' }}>
                   <div style={{ padding:'12px', borderRadius:12, background:'var(--bg)', border:'1px solid var(--border)' }}>
@@ -251,38 +290,6 @@ export default function ProfilePage() {
                     <div style={{ fontSize:'1.2rem', fontWeight:700, color:'var(--text)' }}>{learningProgress.overall.topics_practiced}</div>
                   </div>
                 </div>
-
-                {/* Mode Comparison */}
-                {learningProgress.mode_comparison.has_sufficient_data ? (
-                  <div style={{ marginBottom:'1.2rem' }}>
-                    <div style={{ fontSize:'0.82rem', fontWeight:650, color:'var(--text)', marginBottom:8 }}>Manual vs Automatic Difficulty</div>
-                    <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(200px, 1fr))', gap:10 }}>
-                      <div style={{ padding:'10px 14px', borderRadius:12, background:'var(--surface-alt)', border:'1px solid var(--border)' }}>
-                        <div style={{ fontSize:'0.76rem', color:'var(--text-muted)', marginBottom:4 }}>Manual Mode</div>
-                        <div style={{ fontSize:'0.86rem', fontWeight:600, color:'var(--text)' }}>
-                          {Math.round((learningProgress.mode_comparison.manual.accuracy || 0) * 100)}% accuracy
-                        </div>
-                        <div style={{ fontSize:'0.73rem', color:'var(--text-muted)', marginTop:2 }}>
-                          {learningProgress.mode_comparison.manual.attempts} attempts
-                        </div>
-                      </div>
-                      <div style={{ padding:'10px 14px', borderRadius:12, background:'var(--surface-alt)', border:'1px solid var(--border)' }}>
-                        <div style={{ fontSize:'0.76rem', color:'var(--text-muted)', marginBottom:4 }}>Automatic Mode</div>
-                        <div style={{ fontSize:'0.86rem', fontWeight:600, color:'var(--text)' }}>
-                          {Math.round((learningProgress.mode_comparison.automatic.accuracy || 0) * 100)}% accuracy
-                        </div>
-                        <div style={{ fontSize:'0.73rem', color:'var(--text-muted)', marginTop:2 }}>
-                          {learningProgress.mode_comparison.automatic.attempts} attempts
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div style={{ padding:'12px 14px', borderRadius:12, background:'var(--info-tint)', border:'1px solid var(--border)', marginBottom:'1.2rem', fontSize:'0.8rem', color:'var(--text-muted)' }}>
-                    <Zap size={14} style={{ verticalAlign:'text-bottom', marginRight:6 }}/>
-                    Continue practising in both difficulty modes to unlock personalized comparison insights.
-                  </div>
-                )}
 
                 {/* Topics */}
                 <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(200px, 1fr))', gap:12, marginBottom:'1.2rem' }}>
@@ -347,7 +354,7 @@ export default function ProfilePage() {
             <div style={{ display:'flex', gap:8, marginBottom:'1.2rem' }}>
               <input value={custom} onChange={e=>setCustom(e.target.value)} onKeyDown={e=>e.key==='Enter'&&addCustom()}
                 placeholder="Enter any subject (AI validated)..."
-                style={{ flex:1, padding:'10px 14px', borderRadius:12, border:'1.5px solid var(--border)', fontSize:'0.86rem', fontFamily:'Inter,sans-serif', color:'var(--text)', background:'var(--bg)', outline:'none' }}/>
+                style={{ flex:1, padding:'10px 14px', borderRadius:12, border:'1.5px solid var(--border)', fontSize:'0.86rem', fontFamily:'Source Sans 3,sans-serif', color:'var(--text)', background:'var(--bg)', outline:'none' }}/>
               <Button onClick={addCustom} disabled={validating||!custom.trim()}>
                 {validating ? 'Checking…' : <><Sparkles size={14}/> Add</>}
               </Button>

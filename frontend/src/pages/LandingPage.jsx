@@ -74,7 +74,7 @@ export default function LandingPage() {
             <div style={{ width:34, height:34, borderRadius:10, background:'linear-gradient(135deg,var(--primary),var(--primary-deep))', display:'flex', alignItems:'center', justifyContent:'center' }}>
               <Brain size={18} color="var(--on-primary)"/>
             </div>
-            <span style={{ fontWeight:800, fontSize:'1.15rem', color:'var(--text)', fontFamily:"'Plus Jakarta Sans',sans-serif" }}>AdaptIQ</span>
+            <span style={{ fontWeight:800, fontSize:'1.15rem', color:'var(--text)', fontFamily:"'Outfit',sans-serif" }}>AdaptIQ</span>
           </Link>
           <div className="hidden md:flex" style={{ gap:26, fontSize:'0.9rem', fontWeight:500 }}>
             {[['#features','Features'],['#how','How it works'],['#paths','Learning paths'],['#pricing','Pricing'],['#faq','FAQ']].map(([h,l]) => (
@@ -194,7 +194,7 @@ export default function LandingPage() {
         <div style={{ ...wrap, display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(160px,1fr))', gap:20, padding:'2rem 1.5rem' }}>
           {[['10k+','Active learners'],['94%','Completion rate'],['3.2×','Faster mastery'],['4.9★','Average rating']].map(([v,l])=>(
             <div key={l} style={{ textAlign:'center' }}>
-              <div style={{ fontSize:'1.7rem', fontWeight:800, color:'var(--primary)', fontFamily:"'Plus Jakarta Sans',sans-serif" }}>{v}</div>
+              <div style={{ fontSize:'1.7rem', fontWeight:800, color:'var(--primary)', fontFamily:"'Sora',sans-serif" }}>{v}</div>
               <div style={{ fontSize:'0.82rem', color:'var(--text-muted)' }}>{l}</div>
             </div>
           ))}
@@ -372,7 +372,7 @@ export default function LandingPage() {
                   {p.hot && <div style={{ position:'absolute', top:-12, left:'50%', transform:'translateX(-50%)', background:'var(--primary)', color:'var(--on-primary)', fontSize:'0.7rem', fontWeight:700, padding:'4px 14px', borderRadius:999, whiteSpace:'nowrap' }}>MOST POPULAR</div>}
                   <div style={{ fontWeight:700, fontSize:'1.05rem', marginBottom:4 }}>{p.name}</div>
                   <div style={{ marginBottom:16 }}>
-                    <span style={{ fontSize:'2.1rem', fontWeight:800, color:'var(--text)', fontFamily:"'Plus Jakarta Sans',sans-serif" }}>${price}</span>
+                    <span style={{ fontSize:'2.1rem', fontWeight:800, color:'var(--text)', fontFamily:"'Sora',sans-serif" }}>${price}</span>
                     <span style={{ fontSize:'0.82rem', color:'var(--text-faint)' }}> /mo{yearly && price>0 ? ', billed yearly' : ''}</span>
                   </div>
                   <ul style={{ listStyle:'none', margin:'0 0 20px', padding:0, display:'flex', flexDirection:'column', gap:10 }}>
@@ -399,7 +399,7 @@ export default function LandingPage() {
               <div key={i} style={{ background:'var(--surface)', border:'1px solid var(--border)', borderRadius:14, overflow:'hidden' }}>
                 <button onClick={()=>setOpenFaq(openFaq===i?-1:i)} aria-expanded={openFaq===i}
                   style={{ width:'100%', display:'flex', justifyContent:'space-between', alignItems:'center', gap:12, padding:'1rem 1.2rem',
-                    background:'none', border:'none', cursor:'pointer', textAlign:'left', fontFamily:"'Plus Jakarta Sans',sans-serif",
+                    background:'none', border:'none', cursor:'pointer', textAlign:'left', fontFamily:"'Sora',sans-serif",
                     fontWeight:600, fontSize:'0.95rem', color:'var(--text)' }}>
                   {q}
                   <ChevronDown size={18} color="var(--text-faint)" style={{ transform: openFaq===i?'rotate(180deg)':'none', transition:'transform 200ms ease', flexShrink:0 }}/>
@@ -438,7 +438,7 @@ export default function LandingPage() {
                 <div style={{ width:30, height:30, borderRadius:9, background:'linear-gradient(135deg,var(--primary),var(--primary-deep))', display:'flex', alignItems:'center', justifyContent:'center' }}>
                   <Brain size={15} color="var(--on-primary)"/>
                 </div>
-                <span style={{ fontWeight:800, color:'var(--text)', fontFamily:"'Plus Jakarta Sans',sans-serif" }}>AdaptIQ</span>
+                <span style={{ fontWeight:800, color:'var(--text)', fontFamily:"'Outfit',sans-serif" }}>AdaptIQ</span>
               </div>
               <p style={{ fontSize:'0.82rem', color:'var(--text-muted)', margin:0, maxWidth:'30ch' }}>The AI learning companion that adapts to you.</p>
             </div>
@@ -492,12 +492,12 @@ const btnPrimary = {
   display:'inline-flex', alignItems:'center', gap:8, padding:'11px 22px',
   background:'linear-gradient(135deg,var(--primary),var(--primary-deep))',
   color:'var(--on-primary)', border:'none', borderRadius:999, fontWeight:700,
-  fontSize:'0.9rem', cursor:'pointer', fontFamily:"'Plus Jakarta Sans',sans-serif",
+  fontSize:'0.9rem', cursor:'pointer', fontFamily:"'Sora',sans-serif",
   boxShadow:'0 4px 18px color-mix(in srgb, var(--primary) 35%, transparent)',
 }
 const btnGhost = {
   display:'inline-flex', alignItems:'center', gap:8, padding:'11px 22px',
   background:'var(--surface)', color:'var(--text)', border:'1px solid var(--border)',
   borderRadius:999, fontWeight:600, fontSize:'0.9rem', cursor:'pointer',
-  fontFamily:"'Plus Jakarta Sans',sans-serif",
+  fontFamily:"'Sora',sans-serif",
 }

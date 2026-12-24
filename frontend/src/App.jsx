@@ -14,6 +14,7 @@ import RoomsPage from './pages/RoomsPage'
 import RoomDetailPage from './pages/RoomDetailPage'
 import TopicRoomPage from './pages/TopicRoomPage'
 import LandingPage from './pages/LandingPage'
+import DeveloperEvaluationPage from './pages/DeveloperEvaluationPage'
 
 function PrivateRoute({ children }) {
   const { user, loading } = useAuth()
@@ -38,7 +39,7 @@ export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
-        <Toaster position="top-right" toastOptions={{style:{fontFamily:'Inter,sans-serif',fontSize:'0.85rem'}}}/>
+        <Toaster position="top-right" toastOptions={{style:{fontFamily:'Source Sans 3,sans-serif',fontSize:'0.85rem'}}}/>
         <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
         <Routes>
           <Route path="/"           element={<LandingPage/>}/>
@@ -52,6 +53,7 @@ export default function App() {
             <Route path="/progress"   element={<ProgressPage/>}/>
             <Route path="/profile"    element={<ProfilePage/>}/>
             <Route path="/settings"   element={<ProfilePage/>}/>
+            <Route path="/developer/evaluation" element={<DeveloperEvaluationPage/>}/>
             <Route path="/rooms"      element={<RoomsPage/>}/>
             <Route path="/rooms/:roomId" element={<RoomDetailPage/>}/>
             <Route path="/topics/:topicId" element={<TopicRoomPage/>}/>

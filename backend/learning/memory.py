@@ -10,20 +10,11 @@ while the long-term profile persists.
 LONG-TERM MEMORY ("longterm_memory")
     Who the student IS across days/weeks: hint tendency, mastery growth per
     answer (learning rate), spaced-repetition recall rate and confidence
-    calibration. This is the "knowledge tracing" layer - it lets the RL
-    agent distinguish a strong learner coasting from a weak learner
-    surviving, instead of treating every user identically.
+    calibration. This is the learner profile used to provide context and
+    profile insights.
 
-Both memories live inside UserRLParams.stats (a JSON column), so they
-persist across logins with zero schema changes.  Every answered question
-calls update_memory(); every decision calls build_state_key(), which folds
-BOTH memories into the RL state:
-
-    state = accuracy(3) x mastery(3) x difficulty(3)
-            x momentum(3) x frustration(2) x familiarity(2)
-          = 324 states  (was 27)
-
-Key format: "a_m_d_mo_fr_fa"  e.g. "2_1_0_2_0_1"  (<= 20 chars)
+Both memories live in LearnerMemory.stats and persist across logins.
+Quiz answers and non-quiz learning events can update this profile.
 """
 
 from __future__ import annotations
@@ -32,11 +23,28 @@ import copy
 from datetime import datetime
 from typing import Any, Dict, Optional
 
-from rl.q_learning import DIFFICULTIES, _accuracy_bucket, _mastery_bucket
-
 SESSION_GAP_SECONDS = 45 * 60
 FRUSTRATION_THRESHOLD = 0.45
 FAMILIARITY_ATTEMPTS = 5
+DIFFICULTIES = ["easy", "medium", "hard"]
+
+
+def _accuracy_bucket(accuracy: float) -> int:
+    accuracy = max(0.0, min(1.0, float(accuracy or 0.0)))
+    if accuracy < 0.34:
+        return 0
+    if accuracy < 0.67:
+        return 1
+    return 2
+
+
+def _mastery_bucket(mastery: float) -> int:
+    mastery = max(0.0, min(100.0, float(mastery or 0.0)))
+    if mastery < 34:
+        return 0
+    if mastery < 67:
+        return 1
+    return 2
 
 
 # ---------------------------------------------------------------------------
@@ -151,7 +159,7 @@ def state_features(
     stats: Optional[dict],
     topic_attempts: int,
 ) -> Dict[str, Any]:
-    """Human-readable feature breakdown (for the /rl-state endpoint)."""
+    """Human-readable learner feature breakdown."""
     sess = get_session_memory(stats)
     long = get_longterm_memory(stats)
     return {
@@ -328,17 +336,17 @@ def observe_learning_event(
 
     Quiz answers go through update_memory(); everything else on the
     learning platform (reading notes, marking revised, study duration,
-    reopening content, tutor questions) comes through here so the RL
-    agent's state still reflects real engagement.
+    reopening content, tutor questions) comes through here so the learner
+    memory reflects real engagement.
 
     Never raises - memory updates must not break the request path.
     """
     try:
-        from models.models import UserRLParams
+        from models.models import LearnerMemory
         from sqlalchemy.orm.attributes import flag_modified
 
-        row = db.query(UserRLParams).filter(
-            UserRLParams.user_id == user_id
+        row = db.query(LearnerMemory).filter(
+            LearnerMemory.user_id == user_id
         ).first()
         if not row:
             return

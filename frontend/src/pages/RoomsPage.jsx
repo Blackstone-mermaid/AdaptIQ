@@ -10,7 +10,7 @@ import toast from 'react-hot-toast'
 const input = {
   width:'100%', padding:'0.68rem 0.9rem', borderRadius:11,
   border:'1.5px solid var(--border)', fontSize:'0.88rem',
-  fontFamily:'Inter,sans-serif', outline:'none', boxSizing:'border-box',
+  fontFamily:'Source Sans 3,sans-serif', outline:'none', boxSizing:'border-box',
   background:'var(--bg)', color:'var(--text)',
 }
 

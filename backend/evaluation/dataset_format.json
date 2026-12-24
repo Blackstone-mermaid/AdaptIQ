@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AdaptIQ AI Evaluation Example",
+  "type": "object",
+  "required": ["id", "split", "category", "question", "source_document", "relevant_passages", "expected_answer", "expected_citations"],
+  "properties": {
+    "id": {"type": "string"},
+    "split": {"enum": ["development", "test"]},
+    "category": {"type": "string"},
+    "question": {"type": "string", "minLength": 1},
+    "source_document": {"type": "string", "minLength": 1},
+    "relevant_passages": {"type": "array", "items": {"type": "string"}},
+    "expected_answer": {"type": "string"},
+    "expected_citations": {"type": "array", "items": {"type": "string"}},
+    "difficulty": {"type": "string"}
+  }
+}

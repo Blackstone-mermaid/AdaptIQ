@@ -154,6 +154,50 @@ class CanonicalTopic(Base):
     )
 
 
+class Skill(Base):
+    __tablename__ = "skills"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(150), nullable=False)
+    description = Column(Text, nullable=True)
+    subject = Column(String(150), nullable=False, index=True)
+    parent_skill_id = Column(Integer, ForeignKey("skills.id", ondelete="SET NULL"), nullable=True, index=True)
+    canonical_topic_id = Column(Integer, ForeignKey("canonical_topics.id", ondelete="SET NULL"), nullable=True, index=True)
+    difficulty_level = Column(String(20), nullable=True)
+    level_metadata = Column(JSON, default=dict)
+    is_active = Column(Boolean, default=True, index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("subject", "name", name="uq_skill_subject_name"),
+    )
+
+
+class SkillPrerequisite(Base):
+    __tablename__ = "skill_prerequisites"
+
+    skill_id = Column(Integer, ForeignKey("skills.id", ondelete="CASCADE"), primary_key=True)
+    prerequisite_skill_id = Column(Integer, ForeignKey("skills.id", ondelete="CASCADE"), primary_key=True)
+
+
+class QuestionSkillMapping(Base):
+    __tablename__ = "question_skill_mappings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    question_id = Column(Integer, ForeignKey("questions.id", ondelete="CASCADE"), nullable=False, index=True)
+    skill_id = Column(Integer, ForeignKey("skills.id", ondelete="CASCADE"), nullable=False, index=True)
+    role = Column(String(20), nullable=False, default="primary")
+    mapping_status = Column(String(20), nullable=False, default="validated")
+    confidence = Column(Float, nullable=True)
+    cognitive_level = Column(String(30), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("question_id", "skill_id", name="uq_question_skill"),
+    )
+
+
 # =============================================================================
 # USER
 # =============================================================================
@@ -268,11 +312,34 @@ class User(Base):
         cascade="all, delete-orphan",
     )
 
-    rl_states = relationship(
-        "RLState",
+    learner_memory = relationship(
+        "LearnerMemory",
         back_populates="user",
+        uselist=False,
         cascade="all, delete-orphan",
     )
+
+
+class LearnerMemory(Base):
+    __tablename__ = "learner_memory"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    stats = Column(JSON, default=dict)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    user = relationship("User", back_populates="learner_memory")
 
 
 # =============================================================================
@@ -360,6 +427,11 @@ class Question(Base):
         String(100),
         nullable=True,
     )
+
+    primary_skill_id = Column(Integer, ForeignKey("skills.id", ondelete="SET NULL"), nullable=True, index=True)
+    secondary_skill_ids = Column(JSON, default=list)
+    cognitive_level = Column(String(30), nullable=True)
+    skill_mapping_status = Column(String(20), nullable=False, default="pending_review")
 
     created_at = Column(
         DateTime(timezone=True),
@@ -463,11 +535,6 @@ class QuizAttempt(Base):
         default="manual",
     )
 
-    rl_recommended_difficulty = Column(
-        String(20),
-        nullable=True,
-    )
-
     # Idempotency token for duplicate submission prevention
     client_token = Column(
         String(100),
@@ -495,13 +562,94 @@ class QuizAttempt(Base):
     )
 
 
+class LearnerSkillMastery(Base):
+    __tablename__ = "learner_skill_mastery"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    skill_id = Column(Integer, ForeignKey("skills.id", ondelete="CASCADE"), nullable=False, index=True)
+    mastery_probability = Column(Float, nullable=False)
+    p_init = Column(Float, nullable=False)
+    p_learn = Column(Float, nullable=False)
+    p_guess = Column(Float, nullable=False)
+    p_slip = Column(Float, nullable=False)
+    attempts = Column(Integer, nullable=False, default=0)
+    model_version = Column(String(30), nullable=False, default="bkt-v1")
+    last_update = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "skill_id", name="uq_learner_skill"),
+    )
+
+
+class MasteryUpdate(Base):
+    __tablename__ = "mastery_updates"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    skill_id = Column(Integer, ForeignKey("skills.id", ondelete="CASCADE"), nullable=False, index=True)
+    attempt_id = Column(Integer, ForeignKey("quiz_attempts.id", ondelete="CASCADE"), nullable=False, index=True)
+    observed_correct = Column(Boolean, nullable=False)
+    prior_probability = Column(Float, nullable=False)
+    posterior_probability = Column(Float, nullable=False)
+    model_version = Column(String(30), nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("attempt_id", "skill_id", name="uq_attempt_skill_update"),
+    )
+
+
+class SkillRevision(Base):
+    __tablename__ = "skill_revisions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    skill_id = Column(Integer, ForeignKey("skills.id", ondelete="CASCADE"), nullable=False, index=True)
+    event_key = Column(String(100), nullable=False, index=True)
+    last_reviewed = Column(DateTime(timezone=True), nullable=True)
+    next_review = Column(DateTime(timezone=True), nullable=False, index=True)
+    status = Column(String(20), nullable=False, default="scheduled")
+    revision_attempts = Column(Integer, nullable=False, default=0)
+    previous_outcome = Column(String(20), nullable=True)
+    algorithm_version = Column(String(30), nullable=False, default="spaced-v1")
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "skill_id", "event_key", name="uq_revision_event"),
+    )
+
+
+class RecommendationHistory(Base):
+    __tablename__ = "recommendation_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    skill_id = Column(Integer, ForeignKey("skills.id", ondelete="SET NULL"), nullable=True, index=True)
+    recommendation_type = Column(String(30), nullable=False)
+    topic = Column(String(150), nullable=False)
+    reason = Column(Text, nullable=False)
+    score = Column(Float, nullable=False)
+    action_url = Column(String(300), nullable=True)
+    status = Column(String(20), nullable=False, default="pending")
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
+    acted_at = Column(DateTime(timezone=True), nullable=True)
+    subsequent_activity = Column(JSON, default=dict)
+
+    __table_args__ = (
+        Index("ix_recommendation_user_created", "user_id", "created_at"),
+    )
+
+
 # =============================================================================
-# LEARNING SESSIONS (for proper RL evaluation)
+# LEARNING SESSIONS
 # =============================================================================
 
 class LearningSession(Base):
     """
-    Tracks a contiguous learning session for RL evaluation.
+    Tracks a contiguous learning session.
     A session groups related quiz attempts for comparing manual vs automatic modes.
     """
 
@@ -666,262 +814,6 @@ class TopicMastery(Base):
     user = relationship(
         "User",
         back_populates="mastery_records",
-    )
-
-
-# =============================================================================
-# REINFORCEMENT LEARNING STATE
-# =============================================================================
-
-class RLState(Base):
-    __tablename__ = "rl_states"
-
-    id = Column(
-        Integer,
-        primary_key=True,
-        index=True,
-    )
-
-    user_id = Column(
-        Integer,
-        ForeignKey(
-            "users.id",
-            ondelete="CASCADE",
-        ),
-        nullable=False,
-        unique=True,
-        index=True,
-    )
-
-    # ---------------------------------------------------------
-    # Current Learning State
-    # ---------------------------------------------------------
-
-    current_difficulty = Column(
-        String(20),
-        default="medium",
-    )
-
-    current_topic = Column(
-        String(100),
-        nullable=True,
-    )
-
-    accuracy_window = Column(
-        Float,
-        default=0.5,
-    )
-
-    consecutive_correct = Column(
-        Integer,
-        default=0,
-    )
-
-    consecutive_wrong = Column(
-        Integer,
-        default=0,
-    )
-
-    # ---------------------------------------------------------
-    # Q-Learning Data
-    # ---------------------------------------------------------
-
-    q_table = Column(
-        JSON,
-        default=dict,
-    )
-
-    last_action = Column(
-        String(50),
-        nullable=True,
-    )
-
-    last_reward = Column(
-        Float,
-        default=0.0,
-    )
-
-    total_reward = Column(
-        Float,
-        default=0.0,
-    )
-
-    # ---------------------------------------------------------
-    # RL Analytics
-    # ---------------------------------------------------------
-
-    total_answers = Column(
-        Integer,
-        default=0,
-    )
-
-    episodes = Column(
-        Integer,
-        default=0,
-    )
-
-    avg_reward = Column(
-        Float,
-        default=0.0,
-    )
-
-    learning_quality = Column(
-        Float,
-        default=0.0,
-    )
-
-    policy_confidence = Column(
-        Float,
-        default=0.0,
-    )
-
-    learning_stage = Column(
-        String(50),
-        default="Bootstrapping",
-    )
-
-    # ---------------------------------------------------------
-    # Policy Versioning (for safe migration of state representation)
-    # ---------------------------------------------------------
-
-    state_encoder_version = Column(
-        String(20),
-        default="v2",
-    )
-
-    reward_function_version = Column(
-        String(20),
-        default="v1",
-    )
-
-    policy_version = Column(
-        String(20),
-        default="v1",
-    )
-
-    # ---------------------------------------------------------
-    # Metadata
-    # ---------------------------------------------------------
-
-    created_at = Column(
-        DateTime(timezone=True),
-        server_default=func.now(),
-    )
-
-    updated_at = Column(
-        DateTime(timezone=True),
-        server_default=func.now(),
-        onupdate=func.now(),
-    )
-
-    user = relationship(
-        "User",
-        back_populates="rl_states",
-    )
-
-
-# =============================================================================
-# PER-USER RL PARAMETERS  (learned separately for every user)
-# =============================================================================
-
-class UserRLParams(Base):
-    """
-    One row per user holding that user's OWN learned RL parameters
-    (alpha, gamma, epsilon, reward weights, trust offset, ...) plus the
-    running statistics used to tune them.
-
-    The Q-table ("weights") lives in RLState.q_table; both are loaded
-    together when the user logs in.
-    """
-
-    __tablename__ = "user_rl_params"
-
-    id = Column(Integer, primary_key=True, index=True)
-
-    user_id = Column(
-        Integer,
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
-        unique=True,
-        index=True,
-    )
-
-    params = Column(JSON, default=dict)
-    stats = Column(JSON, default=dict)
-
-    version = Column(Integer, default=1)
-    updates = Column(Integer, default=0)
-
-    load_count = Column(Integer, default=0)
-    last_loaded_at = Column(DateTime(timezone=True), nullable=True)
-
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
-    updated_at = Column(
-        DateTime(timezone=True),
-        server_default=func.now(),
-        onupdate=func.now(),
-    )
-
-
-# =============================================================================
-# RL EXPERIENCE LOG  (the training dataset - one row per answered question)
-# =============================================================================
-
-class RLExperience(Base):
-    __tablename__ = "rl_experience_log"
-
-    __table_args__ = (
-        Index("ix_rl_exp_user_step", "user_id", "step"),
-        Index("ix_rl_exp_user_created", "user_id", "created_at"),
-    )
-
-    id = Column(Integer, primary_key=True, index=True)
-
-    user_id = Column(
-        Integer,
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
-    )
-
-    step = Column(Integer, default=0)
-
-    question_id = Column(Integer, nullable=True)
-    topic = Column(String(100), nullable=True, index=True)
-
-    # (s, a, r, s')
-    state_key = Column(String(20))
-    action = Column(String(50))
-    action_idx = Column(Integer)
-    action_source = Column(String(20))
-    reward = Column(Float)
-    next_state_key = Column(String(20))
-
-    # observation
-    is_correct = Column(Boolean)
-    response_time = Column(Float)
-    confidence = Column(String(20))
-    hint_used = Column(Boolean, default=False)
-    difficulty_before = Column(String(20))
-    difficulty_after = Column(String(20))
-    accuracy_window = Column(Float)
-    mastery_score = Column(Float)
-
-    # learning signal
-    q_old = Column(Float)
-    q_new = Column(Float)
-    td_error = Column(Float)
-    alpha_used = Column(Float)
-    gamma = Column(Float)
-    epsilon = Column(Float)
-
-    # full parameter set the user had AFTER this step
-    params_snapshot = Column(JSON, default=dict)
-
-    created_at = Column(
-        DateTime(timezone=True),
-        server_default=func.now(),
-        index=True,
     )
 
 
@@ -1205,6 +1097,25 @@ class LearningContent(Base):
     topic_room = relationship("TopicRoom", back_populates="content_sections")
 
 
+class RagChunkEmbedding(Base):
+    __tablename__ = "rag_chunk_embeddings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    chunk_id = Column(String(100), nullable=False, unique=True, index=True)
+    document_id = Column(String(100), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    topic_room_id = Column(Integer, ForeignKey("topic_rooms.id", ondelete="CASCADE"), nullable=False, index=True)
+    text_hash = Column(String(64), nullable=False)
+    corpus_version = Column(String(64), nullable=False)
+    model_name = Column(String(150), nullable=False)
+    model_version = Column(String(50), nullable=False)
+    vector_dimension = Column(Integer, nullable=False)
+    vector = Column(JSON, nullable=False)
+    source = Column(String(300), nullable=False)
+    section = Column(String(100), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
 class TutorMessage(Base):
     """AI Tutor chat history per topic room."""
 
@@ -1236,18 +1147,18 @@ class TutorMessage(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
-class RLEvent(Base):
+class LearningEvent(Base):
     """
-    Every learning interaction that feeds the RL/memory layer:
+    Every learning interaction that feeds learner memory:
     read_notes, mark_revised, study_session, content_reopened,
     assessment_attempt, tutor_question, hint_requested, ...
     """
 
-    __tablename__ = "rl_events"
+    __tablename__ = "learning_events"
 
     __table_args__ = (
-        Index("ix_rlevents_user_created", "user_id", "created_at"),
-        Index("ix_rlevents_room", "topic_room_id", "event_type"),
+        Index("ix_learningevents_user_created", "user_id", "created_at"),
+        Index("ix_learningevents_room", "topic_room_id", "event_type"),
     )
 
     id = Column(Integer, primary_key=True, index=True)
@@ -1264,8 +1175,41 @@ class RLEvent(Base):
 
     event_type = Column(String(40), nullable=False)
     payload = Column(JSON, default=dict)
-    reward_hint = Column(Float, default=0.0)   # small shaping signal
+    reward_hint = Column(Float, default=0.0)
 
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+class AIRequestTrace(Base):
+    __tablename__ = "ai_request_traces"
+
+    id = Column(Integer, primary_key=True, index=True)
+    request_id = Column(String(64), nullable=False, unique=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    feature = Column(String(50), nullable=False, index=True)
+    provider = Column(String(30), nullable=True)
+    model = Column(String(100), nullable=True)
+    prompt_version = Column(String(30), nullable=True)
+    retrieval_duration_ms = Column(Float, nullable=True)
+    generation_duration_ms = Column(Float, nullable=True)
+    total_duration_ms = Column(Float, nullable=True)
+    input_tokens = Column(Integer, nullable=True)
+    output_tokens = Column(Integer, nullable=True)
+    validation_status = Column(String(20), nullable=False, default="pending")
+    error_category = Column(String(50), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+class AIEvaluationRecord(Base):
+    __tablename__ = "ai_evaluation_records"
+
+    id = Column(Integer, primary_key=True, index=True)
+    trace_id = Column(String(64), ForeignKey("ai_request_traces.request_id", ondelete="CASCADE"), nullable=True, index=True)
+    feature = Column(String(50), nullable=False, index=True)
+    evaluation_type = Column(String(30), nullable=False, index=True)
+    metrics = Column(JSON, default=dict)
+    prompt_version = Column(String(30), nullable=True)
+    benchmark = Column(String(100), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
 
 
@@ -1304,7 +1248,7 @@ class AssessmentAttempt(Base):
     """
     One "Test Yourself" attempt: generated questions, raw answers,
     graded results and score. Stored so results persist across sessions
-    and feed learning progress / RL events exactly once per attempt.
+    and feed learning progress exactly once per attempt.
     """
 
     __tablename__ = "assessment_attempts"

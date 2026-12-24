@@ -21,7 +21,8 @@ from api.routes import (
     phi3_quiz,
     rooms,
     tutor,
-    rl_evaluation,
+    evaluation,
+    revisions,
 )
 
 # Reduce noisy asyncio logs
@@ -44,7 +45,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Adaptive AI Learning Companion",
-    description="AI-powered adaptive quiz platform using RL and Grok (xAI)",
+    description="AI-powered adaptive learning companion",
     version="4.0.0",
     lifespan=lifespan,
 )
@@ -108,15 +109,11 @@ app.include_router(
     tags=["AI Quiz Generation"],
 )
 
-app.include_router(
-    rl_evaluation.router,
-    prefix="/api/rl-evaluation",
-    tags=["RL Evaluation"],
-)
-
 # Learning platform routes carry their own /api prefix
 app.include_router(rooms.router)
 app.include_router(tutor.router)
+app.include_router(evaluation.router)
+app.include_router(revisions.router)
 
 
 # ─────────────────────────────────────────────────────────────
@@ -162,22 +159,18 @@ def health():
     ai_details = {}
     
     try:
-        from ai.grok_engine import get_all_providers
-        providers = get_all_providers()
-        if providers:
-            available = [p for p in providers if p.get("available")]
-            if available:
-                ai_status = "healthy"
-                ai_details = {
-                    "providers": [p["provider"] for p in available],
-                    "active": available[0]["provider"] if available else None,
-                }
-            else:
-                ai_status = "unavailable"
-                ai_details = {"reason": "No API keys configured"}
+        import asyncio
+        from ai.llm import get_status
+        status = asyncio.run(get_status())
+        if status.get("available"):
+            ai_status = "healthy"
+            ai_details = {
+                "provider": status.get("provider"),
+                "model": status.get("model"),
+            }
         else:
             ai_status = "unavailable"
-            ai_details = {"reason": "No providers configured"}
+            ai_details = {"reason": status.get("error") or "No API key configured"}
     except Exception as e:
         ai_status = "error"
         ai_details = {"error": str(e)}

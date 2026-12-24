@@ -38,7 +38,7 @@ const STEP_TITLES = [
 ]
 
 const chip = (active) => ({
-  padding:'8px 16px',borderRadius:12,cursor:'pointer',fontFamily:'Inter,sans-serif',
+  padding:'8px 16px',borderRadius:12,cursor:'pointer',fontFamily:'Source Sans 3,sans-serif',
   fontSize:'0.85rem',fontWeight:active?600:500,transition:'all 0.15s',textAlign:'left',
   border:`1.5px solid ${active?'var(--primary)':'var(--border)'}`,
   background:active?'color-mix(in srgb, var(--primary) 10%, transparent)':'var(--surface)',
@@ -132,7 +132,7 @@ export default function OnboardingPage() {
         {/* Header */}
         <div style={{textAlign:'center',marginBottom:'1.4rem'}}>
           <Mascot state={mascotState} size={80} style={{margin:'0 auto 6px'}}/>
-          <h1 style={{fontSize:'1.8rem',fontWeight:700,color:'var(--text)',fontFamily:"'Plus Jakarta Sans',sans-serif"}}>{meta.title}</h1>
+          <h1 style={{fontSize:'1.8rem',fontWeight:700,color:'var(--text)',fontFamily:"'Sora',sans-serif"}}>{meta.title}</h1>
           <p style={{color:'var(--text-muted)',fontSize:'0.9rem',marginTop:6}}>{meta.sub}</p>
         </div>
 
@@ -146,7 +146,7 @@ export default function OnboardingPage() {
                   <div style={{display:'flex',flexWrap:'wrap',gap:8,marginBottom:'1.4rem'}}>
                     {SUGGESTED.map(s => (
                       <button key={s} onClick={()=>toggle(s)} style={{
-                        padding:'6px 14px',borderRadius:999,cursor:'pointer',fontFamily:'Inter,sans-serif',
+                        padding:'6px 14px',borderRadius:999,cursor:'pointer',fontFamily:'Source Sans 3,sans-serif',
                         border:`1.5px solid ${selected.includes(s)?'var(--primary)':'var(--border)'}`,
                         background:selected.includes(s)?'color-mix(in srgb, var(--primary) 10%, transparent)':'none',
                         color:selected.includes(s)?'var(--primary)':'var(--text-muted)',
@@ -163,8 +163,8 @@ export default function OnboardingPage() {
                     <input value={custom} onChange={e=>setCustom(e.target.value)}
                       onKeyDown={e=>e.key==='Enter'&&addCustom()}
                       placeholder="e.g. Quantum Physics, Jazz Theory, Legal Studies..."
-                      style={{flex:1,padding:'10px 14px',borderRadius:10,border:'1.5px solid var(--border)',fontSize:'0.85rem',fontFamily:'Inter,sans-serif',color:'var(--text)',outline:'none',background:'var(--bg)'}}/>
-                    <button onClick={addCustom} disabled={validating||!custom.trim()} style={{padding:'10px 16px',background:validating||!custom.trim()?'var(--surface-alt)':'linear-gradient(135deg,var(--primary),var(--primary-deep))',color:validating||!custom.trim()?'var(--text-faint)':'var(--on-primary)',border:'none',borderRadius:10,cursor:validating||!custom.trim()?'not-allowed':'pointer',fontFamily:'Inter,sans-serif',display:'flex',alignItems:'center',gap:6,fontSize:'0.85rem',fontWeight:600}}>
+                      style={{flex:1,padding:'10px 14px',borderRadius:10,border:'1.5px solid var(--border)',fontSize:'0.85rem',fontFamily:'Source Sans 3,sans-serif',color:'var(--text)',outline:'none',background:'var(--bg)'}}/>
+                    <button onClick={addCustom} disabled={validating||!custom.trim()} style={{padding:'10px 16px',background:validating||!custom.trim()?'var(--surface-alt)':'linear-gradient(135deg,var(--primary),var(--primary-deep))',color:validating||!custom.trim()?'var(--text-faint)':'var(--on-primary)',border:'none',borderRadius:10,cursor:validating||!custom.trim()?'not-allowed':'pointer',fontFamily:'Source Sans 3,sans-serif',display:'flex',alignItems:'center',gap:6,fontSize:'0.85rem',fontWeight:600}}>
                       {validating?<div style={{width:14,height:14,border:'2px solid var(--border-strong)',borderTopColor:'var(--primary)',borderRadius:'50%',animation:'spin 0.8s linear infinite'}}/>:<><Sparkles size={14}/> Add</>}
                     </button>
                   </div>
@@ -252,18 +252,18 @@ export default function OnboardingPage() {
           <div style={{display:'flex',gap:10,marginTop:'1.6rem'}}>
             {step < 2 ? (
               <button onClick={()=>setStep(s=>s+1)} disabled={!canNext}
-                style={{flex:1,padding:'12px',background:!canNext?'var(--surface-alt)':'linear-gradient(135deg,var(--primary),var(--primary-deep))',color:!canNext?'var(--text-faint)':'var(--on-primary)',border:'none',borderRadius:12,fontSize:'0.95rem',fontWeight:600,cursor:!canNext?'not-allowed':'pointer',fontFamily:'Plus Jakarta Sans,sans-serif',display:'flex',alignItems:'center',justifyContent:'center',gap:8}}>
+                style={{flex:1,padding:'12px',background:!canNext?'var(--surface-alt)':'linear-gradient(135deg,var(--primary),var(--primary-deep))',color:!canNext?'var(--text-faint)':'var(--on-primary)',border:'none',borderRadius:12,fontSize:'0.95rem',fontWeight:600,cursor:!canNext?'not-allowed':'pointer',fontFamily:'Sora,sans-serif',display:'flex',alignItems:'center',justifyContent:'center',gap:8}}>
                 Continue <ArrowRight size={16}/>
               </button>
             ) : (
               <button onClick={()=>save(false)} disabled={saving}
-                style={{flex:1,padding:'12px',background:'linear-gradient(135deg,var(--primary),var(--primary-deep))',color:'var(--on-primary)',border:'none',borderRadius:12,fontSize:'0.95rem',fontWeight:600,cursor:'pointer',fontFamily:'Plus Jakarta Sans,sans-serif'}}>
+                style={{flex:1,padding:'12px',background:'linear-gradient(135deg,var(--primary),var(--primary-deep))',color:'var(--on-primary)',border:'none',borderRadius:12,fontSize:'0.95rem',fontWeight:600,cursor:'pointer',fontFamily:'Sora,sans-serif'}}>
                 {saving?'Setting things up...':'Start learning →'}
               </button>
             )}
             {step === 0 && (
               <button onClick={()=>save(true)} disabled={saving||selected.length<1}
-                style={{padding:'12px 18px',background:'none',border:'1px solid var(--border)',color:'var(--text-muted)',borderRadius:12,fontSize:'0.85rem',fontWeight:600,cursor:'pointer',fontFamily:'Inter,sans-serif'}}>
+                style={{padding:'12px 18px',background:'none',border:'1px solid var(--border)',color:'var(--text-muted)',borderRadius:12,fontSize:'0.85rem',fontWeight:600,cursor:'pointer',fontFamily:'Source Sans 3,sans-serif'}}>
                 Skip details
               </button>
             )}

@@ -21,7 +21,9 @@ export default function LoginPage() {
       navigate('/dashboard')
     } catch (err) {
       const d = err.response?.data?.detail
-      const msg = Array.isArray(d) ? d.map(x => x.msg).join(', ') : (d || 'Login failed')
+      const msg = Array.isArray(d)
+        ? d.map(x => x.msg).join(', ')
+        : (typeof d === 'object' && d ? (d.error?.message || d.message) : d)
       toast.error(typeof msg === 'string' ? msg : 'Login failed')
     } finally { setLoading(false) }
   }
@@ -40,19 +42,19 @@ export default function LoginPage() {
             <div style={{ marginBottom: '1rem' }}>
               <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6 }}>Email</label>
               <input type="email" required value={form.email} onChange={e => setForm({...form, email: e.target.value})}
-                style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1.5px solid color-mix(in srgb, var(--primary) 20%, transparent)', fontSize: '0.88rem', outline: 'none', fontFamily: 'Inter, sans-serif', color: 'var(--text)' }}
+                style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1.5px solid color-mix(in srgb, var(--primary) 20%, transparent)', fontSize: '0.88rem', outline: 'none', fontFamily: 'Source Sans 3, sans-serif', color: 'var(--text)' }}
                 placeholder="you@example.com" />
             </div>
             <div style={{ marginBottom: '1.5rem', position: 'relative' }}>
               <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6 }}>Password</label>
               <input type={show ? 'text' : 'password'} required value={form.password} onChange={e => setForm({...form, password: e.target.value})}
-                style={{ width: '100%', padding: '10px 40px 10px 14px', borderRadius: 8, border: '1.5px solid color-mix(in srgb, var(--primary) 20%, transparent)', fontSize: '0.88rem', outline: 'none', fontFamily: 'Inter, sans-serif', color: 'var(--text)' }}
+                style={{ width: '100%', padding: '10px 40px 10px 14px', borderRadius: 8, border: '1.5px solid color-mix(in srgb, var(--primary) 20%, transparent)', fontSize: '0.88rem', outline: 'none', fontFamily: 'Source Sans 3, sans-serif', color: 'var(--text)' }}
                 placeholder="••••••••" />
               <button type="button" onClick={() => setShow(!show)} style={{ position: 'absolute', right: 12, top: 32, background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-faint)' }}>
                 {show ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
             </div>
-            <button type="submit" disabled={loading} style={{ width: '100%', padding: '12px', background: 'linear-gradient(135deg,var(--primary),var(--primary-deep))', color: 'var(--on-primary)', border: 'none', borderRadius: 8, fontSize: '0.9rem', fontWeight: 600, cursor: 'pointer', fontFamily: 'Inter, sans-serif', opacity: loading ? 0.7 : 1 }}>
+            <button type="submit" disabled={loading} style={{ width: '100%', padding: '12px', background: 'linear-gradient(135deg,var(--primary),var(--primary-deep))', color: 'var(--on-primary)', border: 'none', borderRadius: 8, fontSize: '0.9rem', fontWeight: 600, cursor: 'pointer', fontFamily: 'Source Sans 3, sans-serif', opacity: loading ? 0.7 : 1 }}>
               {loading ? 'Signing in...' : 'Sign In'}
             </button>
           </form>

@@ -6,10 +6,10 @@ Learning Platform routes:
       -> Learning Resources (uploads)
       -> Generated Study Notes (RAG + LLM)
       -> Mixed-format Assessments
-      -> RL events + adaptive revision plan
+      -> learning events + revision plan
 
 All routes are per-user, rate-limited where expensive, and every learning
-interaction is recorded as an RLEvent so the RL/memory layer sees it.
+interaction is recorded as a LearningEvent for learner memory.
 """
 
 import io
@@ -40,15 +40,15 @@ from models.models import (
     LearningContent,
     NoteVersion,
     AssessmentAttempt,
-    RLEvent,
+    LearningEvent,
     TopicMastery,
     QuizAttempt,
 )
 from utils.auth_utils import get_current_user
 from utils.rate_limit import rate_limit
 from utils.cache import invalidate_user as cache_invalidate_user
-from rl.memory import observe_learning_event
-from rl.q_learning import calculate_spaced_repetition_days
+from learning.memory import observe_learning_event
+from learning.spaced_repetition import calculate_spaced_repetition_days
 import ai.rag as rag
 import ai.grok_engine as grok
 
@@ -94,8 +94,8 @@ def _log_event(
     topic_room: Optional[TopicRoom] = None,
     payload: Optional[dict] = None,
     reward_hint: float = 0.0,
-) -> RLEvent:
-    ev = RLEvent(
+) -> LearningEvent:
+    ev = LearningEvent(
         user_id=user_id,
         topic_room_id=topic_room.id if topic_room else None,
         topic=topic_room.name if topic_room else None,
@@ -456,7 +456,7 @@ async def upload_resource(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-    _rl=Depends(rate_limit(20, 60, prefix="upload")),
+    _throttle=Depends(rate_limit(20, 60, prefix="upload")),
 ):
     """Upload PDF/DOCX/PPTX/TXT/MD -> extract text into the RAG corpus."""
     topic = _topic_or_404(topic_id, user.id, db)
@@ -524,7 +524,7 @@ async def upload_resources_batch(
     files: List[UploadFile] = File(...),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-    _rl=Depends(rate_limit(30, 60, prefix="upload")),
+    _throttle=Depends(rate_limit(30, 60, prefix="upload")),
 ):
     """
     Upload MULTIPLE study materials at once (up to 10 per call).
@@ -638,7 +638,7 @@ def generate_notes(
     topic_id: int,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-    _rl=Depends(rate_limit(6, 60, prefix="gennotes")),
+    _throttle=Depends(rate_limit(6, 60, prefix="gennotes")),
 ):
     """
     Generate the full structured study guide for a topic room.
@@ -649,16 +649,10 @@ def generate_notes(
     # corpus: uploaded resources + any existing notes
     context = _notes_context(db, topic)
 
-    has_context = bool(context.strip())
-    if not has_context and not topic.description:
-        raise HTTPException(
-            400,
-            "Add a topic description or upload a resource first so the AI "
-            "has something to work with.",
-        )
-
-    if not has_context:
-        context = f"Topic description: {topic.description}"
+    # Topic name is sufficient. Uploaded material is optional enrichment;
+    # study-note generation should not require a topic description.
+    if not context.strip():
+        context = f"Topic: {topic.name}"
 
     topic.status = "processing"
     db.commit()
@@ -767,7 +761,7 @@ def modify_notes(
     body: ModifyNotesIn,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-    _rl=Depends(rate_limit(10, 60, prefix="notemod")),
+    _throttle=Depends(rate_limit(10, 60, prefix="notemod")),
 ):
     """
     Natural-language edit of the current DRAFT notes.
@@ -980,13 +974,13 @@ def get_topic(
 
     # revision state: last revision event + spaced repetition due date
     last_revision = (
-        db.query(RLEvent)
+        db.query(LearningEvent)
         .filter(
-            RLEvent.user_id == user.id,
-            RLEvent.topic_room_id == topic.id,
-            RLEvent.event_type == "mark_revised",
+            LearningEvent.user_id == user.id,
+            LearningEvent.topic_room_id == topic.id,
+            LearningEvent.event_type == "mark_revised",
         )
-        .order_by(RLEvent.created_at.desc())
+        .order_by(LearningEvent.created_at.desc())
         .first()
     )
 
@@ -1081,7 +1075,7 @@ def create_assessment(
     body: AssessmentRequest,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-    _rl=Depends(rate_limit(6, 60, prefix="assess")),
+    _throttle=Depends(rate_limit(6, 60, prefix="assess")),
 ):
     """
     Generate a mixed-format assessment. Requires SAVED study notes -
@@ -1155,7 +1149,7 @@ def submit_assessment(
       completeness, reasoning) - scores are estimates, shown as such.
 
     The attempt is stored once (idempotent via client_token), mastery is
-    updated exactly once, and an RL event feeds the learner memory.
+    updated exactly once, and a learning event feeds learner memory.
     """
     topic = _topic_or_404(topic_id, user.id, db)
 
@@ -1364,7 +1358,7 @@ def submit_assessment(
     db.add(attempt)
     db.flush()
 
-    # ---- RL events ----
+    # ---- learning events ----
     _log_event(
         db, user.id, "test_completed", topic,
         {
@@ -1480,7 +1474,7 @@ def get_attempt(
 
 
 # =============================================================================
-# RL EVENTS + ADAPTIVE REVISION
+# LEARNING EVENTS + REVISION
 # =============================================================================
 
 @router.post("/topics/{topic_id}/events", status_code=201)
@@ -1525,9 +1519,9 @@ def list_topic_events(
 ):
     topic = _topic_or_404(topic_id, user.id, db)
     events = (
-        db.query(RLEvent)
-        .filter(RLEvent.topic_room_id == topic.id, RLEvent.user_id == user.id)
-        .order_by(RLEvent.created_at.desc())
+        db.query(LearningEvent)
+        .filter(LearningEvent.topic_room_id == topic.id, LearningEvent.user_id == user.id)
+        .order_by(LearningEvent.created_at.desc())
         .limit(min(limit, 200))
         .all()
     )
@@ -1563,20 +1557,20 @@ def revision_plan(
     attempts = int(m.attempts or 0) if m else 0
 
     # --- forgetting signal: reopened content + failed assessments recently ---
-    reopen_count = db.query(func.count(RLEvent.id)).filter(
-        RLEvent.user_id == user.id,
-        RLEvent.topic_room_id == topic.id,
-        RLEvent.event_type == "content_reopened",
+    reopen_count = db.query(func.count(LearningEvent.id)).filter(
+        LearningEvent.user_id == user.id,
+        LearningEvent.topic_room_id == topic.id,
+        LearningEvent.event_type == "content_reopened",
     ).scalar() or 0
 
     last_assess = (
-        db.query(RLEvent)
+        db.query(LearningEvent)
         .filter(
-            RLEvent.user_id == user.id,
-            RLEvent.topic_room_id == topic.id,
-            RLEvent.event_type == "test_completed",
+            LearningEvent.user_id == user.id,
+            LearningEvent.topic_room_id == topic.id,
+            LearningEvent.event_type == "test_completed",
         )
-        .order_by(RLEvent.created_at.desc())
+        .order_by(LearningEvent.created_at.desc())
         .first()
     )
     last_accuracy = (last_assess.payload or {}).get("accuracy") if last_assess else None
@@ -1585,13 +1579,13 @@ def revision_plan(
     interval_days = calculate_spaced_repetition_days(mastery_score, retention)
 
     last_revision = (
-        db.query(RLEvent)
+        db.query(LearningEvent)
         .filter(
-            RLEvent.user_id == user.id,
-            RLEvent.topic_room_id == topic.id,
-            RLEvent.event_type == "mark_revised",
+            LearningEvent.user_id == user.id,
+            LearningEvent.topic_room_id == topic.id,
+            LearningEvent.event_type == "mark_revised",
         )
-        .order_by(RLEvent.created_at.desc())
+        .order_by(LearningEvent.created_at.desc())
         .first()
     )
     if last_revision and last_revision.created_at:
@@ -1662,12 +1656,12 @@ def learning_analytics(
     )
 
     subjects = []
-    total_events = db.query(func.count(RLEvent.id)).filter(
-        RLEvent.user_id == user.id
+    total_events = db.query(func.count(LearningEvent.id)).filter(
+        LearningEvent.user_id == user.id
     ).scalar() or 0
-    total_time = db.query(func.coalesce(func.sum(RLEvent.payload["seconds"].as_float()), 0.0)).filter(
-        RLEvent.user_id == user.id,
-        RLEvent.event_type == "study_session",
+    total_time = db.query(func.coalesce(func.sum(LearningEvent.payload["seconds"].as_float()), 0.0)).filter(
+        LearningEvent.user_id == user.id,
+        LearningEvent.event_type == "study_session",
     ).scalar() or 0.0
 
     for r in rooms:
@@ -1694,11 +1688,11 @@ def learning_analytics(
         # study time per topic in this room
         room_topic_ids = [t.id for t in topics]
         time_row = (
-            db.query(func.coalesce(func.sum(RLEvent.payload["seconds"].as_float()), 0.0))
+            db.query(func.coalesce(func.sum(LearningEvent.payload["seconds"].as_float()), 0.0))
             .filter(
-                RLEvent.user_id == user.id,
-                RLEvent.topic_room_id.in_(room_topic_ids) if room_topic_ids else False,
-                RLEvent.event_type == "study_session",
+                LearningEvent.user_id == user.id,
+                LearningEvent.topic_room_id.in_(room_topic_ids) if room_topic_ids else False,
+                LearningEvent.event_type == "study_session",
             )
             .scalar() or 0.0
         )
@@ -1716,7 +1710,7 @@ def learning_analytics(
         "totals": {
             "subjects": len(subjects),
             "topics": sum(len(s["topics"]) for s in subjects),
-            "rl_events": total_events,
+            "learning_events": total_events,
             "study_seconds": round(float(total_time), 1),
         },
     }

@@ -10,9 +10,8 @@ from sqlalchemy import inspect
 
 def check_and_create_tables():
     """
-    Create any MISSING tables (safe to run on every start: create_all never
-    touches tables that already exist). This is what adds the new per-user RL
-    tables (user_rl_params, rl_experience_log) to an existing database.
+    Create missing tables (safe to run on every start; create_all never
+    modifies existing tables).
     """
     try:
         inspector = inspect(engine)

@@ -18,19 +18,13 @@ const DIFF_STYLE = {
   hard:   { bg:'var(--error-tint)',   color:'var(--error)' },
   auto:   { bg:'var(--lavender)',     color:'var(--primary)' },
 }
-const QUIZ_TYPES = [
-  { key:'adaptive_mix', label:'Adaptive Mix' },
-  { key:'conceptual',   label:'Conceptual' },
-  { key:'application',  label:'Application' },
-  { key:'quick_recall', label:'Quick Recall' },
-]
 const LETTERS = ['A','B','C','D']
-const SETUP_INITIAL = { topic:'', subtopic:'', quizType:'adaptive_mix', difficulty:'auto', count:5, showTimer:true }
+const SETUP_INITIAL = { topic:'', subtopic:'', difficulty:'auto', count:5, showTimer:true }
 
 const fieldInput = {
   width:'100%', padding:'11px 14px', borderRadius:12,
   border:'1.5px solid var(--border)', fontSize:'0.88rem',
-  fontFamily:'Inter,sans-serif', color:'var(--text)', outline:'none', background:'var(--surface)',
+  fontFamily:'Source Sans 3,sans-serif', color:'var(--text)', outline:'none', background:'var(--surface)',
 }
 
 export default function QuizPage() {
@@ -77,9 +71,7 @@ export default function QuizPage() {
   const startQuiz = async () => {
     if (!setup.topic.trim()) { toast.error('Please enter or select a subject'); return }
     setGenerating(true)
-    const typeLabel = QUIZ_TYPES.find(t => t.key === setup.quizType)?.label
     const combinedSubtopic = setup.subtopic.trim()
-      || (setup.quizType !== 'adaptive_mix' ? `${typeLabel} focus` : '')
     try {
       const res = await phi3API.generate({
         topic: setup.topic.trim(),
@@ -170,7 +162,7 @@ export default function QuizPage() {
             <QuizAssistant width={132} height={108}/>
             <div>
               <Badge tone="lavender" style={{ marginBottom:6 }}>Adaptive Assessment</Badge>
-              <h1 style={{ fontSize:'1.6rem', fontWeight:800, color:'var(--text)', fontFamily:"'Plus Jakarta Sans',sans-serif", margin:0 }}>AI Quiz</h1>
+              <h1 style={{ fontSize:'1.6rem', fontWeight:800, color:'var(--text)', fontFamily:"'Sora',sans-serif", margin:0 }}>AI Quiz</h1>
               <p style={{ color:'var(--text-muted)', fontSize:'0.88rem', margin:'4px 0 0', lineHeight:1.5 }}>
                 Configure your session below. Questions adapt to your mastery so you stay challenged without burnout.
               </p>
@@ -225,28 +217,6 @@ export default function QuizPage() {
               <input value={setup.subtopic} onChange={e=>setSetup(s=>({...s,subtopic:e.target.value}))}
                 placeholder="e.g. Dynamic Programming, Quadratic Equations, Cell Division..."
                 style={fieldInput}/>
-            </div>
-
-            {/* Quiz Type */}
-            <div style={{ marginBottom:'1.15rem' }}>
-              <label style={{ display:'block', fontSize:'0.8rem', fontWeight:650, color:'var(--text-muted)', marginBottom:6 }}>Quiz type</label>
-              <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(120px, 1fr))', gap:8 }}>
-                {QUIZ_TYPES.map(qt => {
-                  const active = setup.quizType === qt.key
-                  return (
-                    <button key={qt.key} onClick={() => setSetup(s => ({ ...s, quizType: qt.key }))}
-                      style={{
-                        padding:'9px 10px', borderRadius:12, cursor:'pointer', fontSize:'0.8rem',
-                        border:`1.5px solid ${active ? 'var(--primary)' : 'var(--border)'}`,
-                        background: active ? 'var(--lavender)' : 'var(--surface)',
-                        color: active ? 'var(--primary)' : 'var(--text-muted)',
-                        fontWeight: active ? 700 : 500,
-                      }}>
-                      {qt.label}
-                    </button>
-                  )
-                })}
-              </div>
             </div>
 
             {/* Difficulty + Questions */}
@@ -333,7 +303,7 @@ export default function QuizPage() {
         <motion.div initial={{ opacity:0, scale:0.98 }} animate={{ opacity:1, scale:1 }}>
           <Card style={{ padding:'1.8rem', textAlign:'center', marginBottom:'1.15rem', background:'linear-gradient(155deg, var(--success-tint), var(--surface) 48%, var(--lavender))' }}>
             <AchievementArt width={148} height={126}/>
-            <h1 style={{ fontSize:'1.5rem', fontWeight:800, fontFamily:"'Plus Jakarta Sans',sans-serif", margin:'4px 0 0' }}>
+            <h1 style={{ fontSize:'1.5rem', fontWeight:800, fontFamily:"'Sora',sans-serif", margin:'4px 0 0' }}>
               {pct>=70 ? 'Strong session!' : 'Quiz complete'}
             </h1>
             <div style={{ fontSize:'0.88rem', color:'var(--text-muted)', marginTop:4 }}>{session?.topic}{session?.subtopic ? ` — ${session.subtopic}` : ''}</div>
@@ -454,7 +424,9 @@ export default function QuizPage() {
                   <Badge tone="lavender"><Zap size={10}/> AI Generated</Badge>
                 )}
               </div>
-              <div style={{ fontSize:'1.03rem', fontWeight:550, color:'var(--text)', lineHeight:1.65 }}>{q.question_text}</div>
+              <div style={{ fontSize:'1.03rem', color:'var(--text)', lineHeight:1.65 }}>
+                <MarkdownMath content={q.question_text}/>
+              </div>
             </Card>
 
             {/* Answer option cards */}
@@ -484,7 +456,9 @@ export default function QuizPage() {
                     <div style={{ width:30, height:30, borderRadius:10, background:badgeBg, display:'flex', alignItems:'center', justifyContent:'center', fontSize:'0.75rem', fontWeight:700, color:badgeColor, flexShrink:0 }}>
                       {LETTERS[i]}
                     </div>
-                    <span style={{ fontSize:'0.9rem', lineHeight:1.45, flex:1, fontWeight: i===selected ? 600 : 450 }}>{opt}</span>
+                    <div style={{ fontSize:'0.9rem', lineHeight:1.45, flex:1 }}>
+                      <MarkdownMath content={String(opt)} />
+                    </div>
                     {answered && i===q.correct_answer && <CheckCircle size={17} color="var(--success-deep)"/>}
                     {answered && i===selected && !result?.correct && <XCircle size={17} color="var(--error)"/>}
                   </motion.button>

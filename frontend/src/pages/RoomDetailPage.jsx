@@ -6,7 +6,7 @@ import { PageHeader, EmptyState, Button, Card, Badge, PageSkeleton } from '../co
 import { SubjectArt, subjectPalette, EmptyLearn } from '../components/illustrations'
 import toast from 'react-hot-toast'
 
-const input = { width:'100%', padding:'0.65rem 0.9rem', borderRadius:12, border:'1.5px solid var(--border)', fontSize:'0.88rem', fontFamily:'Inter,sans-serif', outline:'none', boxSizing:'border-box', background:'var(--bg)', color:'var(--text)' }
+const input = { width:'100%', padding:'0.65rem 0.9rem', borderRadius:12, border:'1.5px solid var(--border)', fontSize:'0.88rem', fontFamily:'Source Sans 3,sans-serif', outline:'none', boxSizing:'border-box', background:'var(--bg)', color:'var(--text)' }
 const ACCEPT = '.pdf,.docx,.pptx,.txt,.md'
 
 export default function RoomDetailPage() {
@@ -139,7 +139,7 @@ export default function RoomDetailPage() {
                 <div style={{position:'absolute',top:0,left:0,right:0,height:4,background: ready ? pal.solidDeep : 'var(--border-strong)'}}/>
                 <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginTop:4,gap:8}}>
                   <div style={{minWidth:0}}>
-                    <h3 style={{margin:0,color:'var(--text)',fontSize:'1.05rem',fontFamily:"'Plus Jakarta Sans',sans-serif",fontWeight:700}}>{t.name}</h3>
+                    <h3 style={{margin:0,color:'var(--text)',fontSize:'1.05rem',fontFamily:"'Sora',sans-serif",fontWeight:700}}>{t.name}</h3>
                     {t.learning_goal && <Badge tone="primary" style={{marginTop:6}}>{t.learning_goal}</Badge>}
                   </div>
                   <button onClick={e => { e.stopPropagation(); removeTopic(t.id, t.name) }} aria-label="Delete topic"
@@ -189,7 +189,7 @@ export default function RoomDetailPage() {
       {showCreate && (
         <div style={{position:'fixed',inset:0,background:'var(--scrim)',backdropFilter:'blur(4px)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:200,padding:'1rem'}}>
           <Card style={{width:560,maxWidth:'100%',maxHeight:'88vh',overflowY:'auto'}}>
-            <h3 style={{margin:'0 0 4px',color:'var(--text)',fontFamily:"'Plus Jakarta Sans',sans-serif",fontWeight:700}}>Add Topic — {subjectName}</h3>
+            <h3 style={{margin:'0 0 4px',color:'var(--text)',fontFamily:"'Sora',sans-serif",fontWeight:700}}>Add Topic — {subjectName}</h3>
             <p style={{color:'var(--text-muted)',fontSize:'0.82rem',margin:'0 0 16px'}}>Name the topic, attach study materials (up to 10 files), and AI will generate detailed notes.</p>
             <label style={{fontSize:'0.8rem',fontWeight:600,color:'var(--text-muted)',display:'block',marginBottom:6}}>Topic name *</label>
             <input style={{...input,marginBottom:12}} placeholder='e.g. "Dynamic Programming", "Process Synchronization"' value={tName} onChange={e=>setTName(e.target.value)} autoFocus/>

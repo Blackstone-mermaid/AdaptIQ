@@ -108,7 +108,7 @@ export default function Mascot({ state = 'waving', size = 120, className = '' })
         </g>
       )}
       {state === 'sleeping' && (
-        <g className="mascot-zzz" fill={p.beak} fontFamily="Inter,sans-serif" fontWeight="700">
+        <g className="mascot-zzz" fill={p.beak} fontFamily="Outfit,sans-serif" fontWeight="700">
           <text x="88" y="34" fontSize="13">z</text>
           <text x="98" y="22" fontSize="16">z</text>
           <text x="110" y="8" fontSize="20">z</text>

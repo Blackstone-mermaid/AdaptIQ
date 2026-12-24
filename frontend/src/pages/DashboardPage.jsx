@@ -1,11 +1,11 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { analyticsAPI, recommendationsAPI, quizAPI, roomsAPI } from '../services/api'
+import { analyticsAPI, recommendationsAPI, roomsAPI, revisionsAPI } from '../services/api'
 import {
   ComposedChart, Area, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
 } from 'recharts'
-import { Target, Play, ChevronRight, Sparkles, TrendingUp, BookOpen } from 'lucide-react'
+import { Target, Play, ChevronRight, Sparkles, TrendingUp, BookOpen, Calendar } from 'lucide-react'
 import { motion } from 'framer-motion'
 import { ProgressRing, Button, EmptyState, StatCard, Badge, PageSkeleton, Card } from '../components/ui'
 import { StudyScene, SubjectArt, subjectPalette, FlameMark, TargetMark, TrophyMark, BadgeMark, AiSpark, EmptyLearn } from '../components/illustrations'
@@ -15,8 +15,8 @@ export default function DashboardPage() {
   const navigate = useNavigate()
   const [summary, setSummary] = useState(null)
   const [recs, setRecs] = useState([])
-  const [rl, setRl] = useState(null)
   const [rooms, setRooms] = useState([])
+  const [revisions, setRevisions] = useState([])
   const [chartView, setChartView] = useState('combined') // combined | accuracy | questions | xp
   const [loading, setLoading] = useState(true)
 
@@ -25,13 +25,13 @@ export default function DashboardPage() {
       refreshUser().catch(() => null),
       analyticsAPI.getSummary(),
       recommendationsAPI.getAll().catch(() => ({ data: [] })),
-      quizAPI.getRLState().catch(() => ({ data: null })),
+      revisionsAPI.getAll().catch(() => ({ data: [] })),
       roomsAPI.list().catch(() => ({ data: { rooms: [] } })),
     ])
-      .then(([, s, r, rlData, rm]) => {
+      .then(([, s, r, rv, rm]) => {
         setSummary(s.data)
         setRecs(r.data || [])
-        setRl(rlData.data)
+        setRevisions(rv.data || [])
         setRooms(rm.data?.rooms || [])
       })
       .catch(() => {})
@@ -94,7 +94,7 @@ export default function DashboardPage() {
     }
   })).slice(0, 6)
 
-  const recLine = recs[0]?.message
+  const recLine = recs[0] ? `${recs[0].topic} · ${recs[0].type}` : null
   const activeDaysData = chartData.filter(d => d.accuracy != null)
   const accuracyDelta = activeDaysData.length >= 2
     ? activeDaysData.at(-1).accuracy - activeDaysData.at(-2).accuracy
@@ -353,6 +353,21 @@ export default function DashboardPage() {
           </Card>
 
           <Card style={{ padding:'1.15rem 1.25rem' }}>
+            <div style={{ display:'flex', justifyContent:'space-between', marginBottom:8 }}>
+              <h2 style={{ margin:0, fontSize:'0.96rem' }}>Revision schedule</h2>
+              <Calendar size={14} color="var(--text-faint)"/>
+            </div>
+            {revisions.length === 0 ? (
+              <p style={{ margin:0, fontSize:'0.81rem', color:'var(--text-muted)' }}>No revisions scheduled.</p>
+            ) : revisions.slice(0, 4).map(item => (
+              <button key={item.id} onClick={() => navigate('/quiz')} style={{ display:'flex', justifyContent:'space-between', width:'100%', border:'1px solid var(--border)', background:'var(--bg)', borderRadius:10, padding:'8px 10px', marginTop:6, cursor:'pointer' }}>
+                <span style={{ fontSize:'0.8rem', fontWeight:650 }}>{item.skill}</span>
+                <span style={{ fontSize:'0.72rem', color:item.overdue ? 'var(--danger)' : 'var(--text-muted)' }}>{item.status === 'completed' ? 'Completed' : item.overdue ? 'Overdue' : item.due ? 'Due' : new Date(item.next_review).toLocaleDateString()}</span>
+              </button>
+            ))}
+          </Card>
+
+          <Card style={{ padding:'1.15rem 1.25rem' }}>
             <div style={{ display:'flex', gap:10, alignItems:'center', marginBottom:8 }}>
               <AiSpark width={36} height={36}/>
               <div>
@@ -363,12 +378,15 @@ export default function DashboardPage() {
             {recs.length === 0 ? (
               <p style={{ margin:0, fontSize:'0.81rem', color:'var(--text-muted)' }}>Recommendations appear after a few quiz answers.</p>
             ) : recs.slice(0, 3).map((r, i) => (
-              <button key={i} onClick={() => navigate(r.topic ? `/quiz?subject=${encodeURIComponent(r.topic)}` : '/quiz')} style={{
+              <button key={r.id || i} onClick={() => {
+                if (r.id) recommendationsAPI.act(r.id, 'accepted').catch(() => {})
+                navigate(r.topic ? `/quiz?subject=${encodeURIComponent(r.topic)}` : '/quiz')
+              }} style={{
                 display:'flex', alignItems:'center', justifyContent:'space-between', gap:10, width:'100%', textAlign:'left',
                 background:'var(--bg)', border:'1px solid var(--border)', borderRadius:12, padding:'8px 11px', marginTop:8, cursor:'pointer',
               }}>
                 <div style={{ minWidth:0 }}>
-                  <div style={{ fontSize:'0.81rem', color:'var(--text)', fontWeight:600 }}>{r.message}</div>
+                  <div style={{ fontSize:'0.81rem', color:'var(--text)', fontWeight:600 }}>{r.topic} · {r.type}</div>
                   {r.reason && <div style={{ fontSize:'0.71rem', color:'var(--text-muted)', marginTop:2 }}>{r.reason}</div>}
                 </div>
                 <ChevronRight size={14} color="var(--primary)" style={{ flexShrink:0 }}/>
@@ -391,12 +409,6 @@ export default function DashboardPage() {
                 </span>
               </div>
             ))}
-            {rl?.last_action && (
-              <p style={{ margin:'8px 0 0', fontSize:'0.73rem', color:'var(--text-faint)' }}>
-                Adaptive state: {String(rl.last_action).replace(/_/g, ' ')}
-                {rl.accuracy_window != null ? ` · window ${Math.round(rl.accuracy_window * 100)}%` : ''}
-              </p>
-            )}
           </Card>
         </div>
       </div>

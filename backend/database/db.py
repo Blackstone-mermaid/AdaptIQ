@@ -199,15 +199,11 @@ INDEX_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS ix_dailystats_user_date ON daily_stats (user_id, date)",
     # questions - quiz generation filters
     "CREATE INDEX IF NOT EXISTS ix_questions_topic_diff ON questions (topic, difficulty)",
-    # rl_experience_log - dataset export / time queries
-    "CREATE INDEX IF NOT EXISTS ix_rl_exp_user_created ON rl_experience_log (user_id, created_at)",
-    # learning_sessions - RL evaluation queries
+    # learning sessions
     "CREATE INDEX IF NOT EXISTS ix_lssession_user_created ON learning_sessions (user_id, created_at)",
     "CREATE INDEX IF NOT EXISTS ix_lssession_user_mode ON learning_sessions (user_id, difficulty_mode)",
     # topic_mastery - knowledge tracing queries
     "CREATE INDEX IF NOT EXISTS ix_mastery_user_topic ON topic_mastery (user_id, topic)",
-    # user_rl_params - user parameter lookups
-    "CREATE INDEX IF NOT EXISTS ix_user_params_user ON user_rl_params (user_id)",
     # study_rooms and topic_rooms - learning platform queries
     "CREATE INDEX IF NOT EXISTS ix_studyrooms_user ON study_rooms (user_id)",
     "CREATE INDEX IF NOT EXISTS ix_topicrooms_user ON topic_rooms (user_id)",
@@ -250,7 +246,7 @@ def test_connection():
     try:
 
         with engine.connect() as conn:
-            conn.execute("SELECT 1")
+            conn.execute(text("SELECT 1"))
 
         return True
 
@@ -280,12 +276,12 @@ COLUMN_MIGRATIONS = [
     ("users", "preferred_style", "VARCHAR(50)"),
     ("users", "daily_minutes", "INTEGER"),
     ("users", "font_size", "VARCHAR(10)"),
-    ("rl_states", "state_encoder_version", "VARCHAR(20) DEFAULT 'v2'"),
-    ("rl_states", "reward_function_version", "VARCHAR(20) DEFAULT 'v1'"),
-    ("rl_states", "policy_version", "VARCHAR(20) DEFAULT 'v1'"),
     ("quiz_attempts", "difficulty_mode", "VARCHAR(20) DEFAULT 'manual'"),
-    ("quiz_attempts", "rl_recommended_difficulty", "VARCHAR(20)"),
     ("quiz_attempts", "client_token", "VARCHAR(100)"),
+    ("questions", "primary_skill_id", "INTEGER"),
+    ("questions", "secondary_skill_ids", "JSON"),
+    ("questions", "cognitive_level", "VARCHAR(30)"),
+    ("questions", "skill_mapping_status", "VARCHAR(20) DEFAULT 'pending_review'"),
 ]
 
 

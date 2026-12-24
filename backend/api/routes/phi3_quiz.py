@@ -8,9 +8,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from ai.grok_engine import generate_questions_with_meta, validate_subject, get_status
+from ai.grok_engine import _fallback_questions
+from ai.llm import get_provider, get_status, LLMProviderError
+from ai.prompts import render_prompt
+from ai.schemas import GeneratedQuestionSet
+import ai.grok_engine as legacy_ai
+from ai.observability import RequestTracker
 from database.db import get_db
-from models.models import Question, GeneratedQuizSession, RLState, User
+from models.models import Question, GeneratedQuizSession, User
 from utils.auth_utils import get_current_user
 from utils.rate_limit import rate_limit
 from utils.cache import cache_get, cache_set
@@ -41,13 +46,13 @@ async def status():
 
 @router.post("/validate-subject")
 async def validate_subject_route(req: ValidateSubjectRequest):
-    return await validate_subject(req.subject)
+    return await legacy_ai.validate_subject(req.subject)
 
 
 @router.post("/generate")
 async def generate_quiz(
     req: GenerateRequest,
-    _rl=Depends(rate_limit(10, 60, prefix="ai-gen")),
+    _throttle=Depends(rate_limit(10, 60, prefix="ai-gen")),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -55,50 +60,85 @@ async def generate_quiz(
     subtopic = req.subtopic.strip() or None
     count = req.count
 
-    # "auto" -> let the learner memory pick the difficulty:
-    # the RL state's current difficulty, nudged down if the rolling
-    # accuracy says the user is struggling.
     difficulty = (req.difficulty or "").strip().lower()
-    if difficulty == "auto":
-        rl = (
-            db.query(RLState)
-            .filter(RLState.user_id == current_user.id)
-            .first()
-        )
-        if rl and rl.current_difficulty in ("easy", "medium", "hard"):
-            difficulty = rl.current_difficulty
-            acc = rl.accuracy_window if rl.accuracy_window is not None else 0.5
-            order = ["easy", "medium", "hard"]
-            idx = order.index(difficulty)
-            if acc < 0.40 and idx > 0:
-                difficulty = order[idx - 1]
-            elif acc >= 0.85 and idx < 2:
-                difficulty = order[idx + 1]
-        else:
-            difficulty = "medium"
-    elif difficulty not in ("easy", "medium", "hard"):
+    if difficulty not in ("easy", "medium", "hard"):
         difficulty = "medium"
 
-    # Recent questions on this topic -> tell Grok not to repeat them
-    recent = (
-        db.query(Question.question_text)
-        .filter(Question.topic == topic)
-        .order_by(Question.id.desc())
-        .limit(20)
-        .all()
-    )
-    existing_texts = [r[0] for r in recent if r[0]]
-
-    raw_questions, meta = await generate_questions_with_meta(
-        topic=topic,
-        subtopic=subtopic,
-        difficulty=difficulty,
+    prompt_template, prompt = render_prompt(
+        "quiz_generation",
         count=count,
-        existing_texts=existing_texts,
+        topic=topic,
+        subtopic=f" ({subtopic})" if subtopic else "",
+        difficulty=difficulty,
+        existing_questions="",
+    )
+    tracker = RequestTracker(
+        db,
+        user_id=current_user.id,
+        feature="quiz_generation",
+        prompt_version=prompt_template.version,
     )
 
-    if not raw_questions:
-        raise HTTPException(status_code=500, detail="Failed to generate questions")
+    # Recent questions on this topic -> tell Grok not to repeat them
+    with tracker.phase("retrieval"):
+        recent = (
+            db.query(Question.question_text)
+            .filter(Question.topic == topic)
+            .order_by(Question.id.desc())
+            .limit(20)
+            .all()
+        )
+    existing_texts = [r[0] for r in recent if r[0]]
+    prompt_template, prompt = render_prompt(
+        "quiz_generation",
+        count=count,
+        topic=topic,
+        subtopic=f" ({subtopic})" if subtopic else "",
+        difficulty=difficulty,
+        existing_questions=", ".join(existing_texts[:20]) or "None",
+    )
+
+    error = None
+    try:
+        provider = get_provider()
+        tracker.trace.provider = provider.get_model_info().get("provider")
+        tracker.trace.model = provider.get_model_info().get("model")
+        with tracker.phase("generation"):
+            generated, llm_meta = await provider.generate_structured(
+                [
+                    {"role": "system", "content": prompt_template.system},
+                    {"role": "user", "content": prompt},
+                ],
+                GeneratedQuestionSet,
+                prompt_version=prompt_template.version,
+            )
+        raw_questions = [q.model_dump() for q in generated.questions]
+        meta = {
+            "source": "ai",
+            "ai_count": len(raw_questions),
+            "fallback_count": 0,
+            "model": llm_meta.model,
+            "error": None,
+            "prompt_version": prompt_template.version,
+            "usage": llm_meta.usage,
+        }
+        tracker.finish(
+            validation_status="valid",
+            input_tokens=(llm_meta.usage or {}).get("prompt_tokens"),
+            output_tokens=(llm_meta.usage or {}).get("completion_tokens"),
+        )
+    except (LLMProviderError, ValueError) as exc:
+        error = str(exc)
+        raw_questions = _fallback_questions(topic, subtopic, difficulty, count)
+        meta = {
+            "source": "fallback",
+            "ai_count": 0,
+            "fallback_count": len(raw_questions),
+            "model": get_provider().get_model_info().get("model"),
+            "error": error,
+            "prompt_version": prompt_template.version,
+        }
+        tracker.finish(validation_status="invalid", error_category=exc.__class__.__name__)
 
     saved = []
     for idx, q in enumerate(raw_questions):
@@ -115,6 +155,7 @@ async def generate_quiz(
             estimated_time=q.get("estimated_time", 30),
             ai_generated=is_ai,
             model_used=meta["model"] if is_ai else "template-fallback",
+            skill_mapping_status=q.get("skill_mapping_status", "pending_review"),
         )
         db.add(question)
         db.flush()

@@ -435,10 +435,14 @@ def extract_json(text: str) -> Dict[str, Any]:
     except Exception:
         pass
 
-    start, end = cleaned.find("{"), cleaned.rfind("}")
-    if start != -1 and end > start:
+    decoder = json.JSONDecoder()
+    for index, char in enumerate(cleaned):
+        if char != "{":
+            continue
         try:
-            return json.loads(cleaned[start : end + 1])
+            value, _ = decoder.raw_decode(cleaned[index:])
+            if isinstance(value, dict):
+                return value
         except Exception:
             pass
 
@@ -981,7 +985,14 @@ async def generate_study_notes(
             f"""{context_text}\n"""
         )
 
-    meta = {"model": _state["model"], "error": None, "batches": 0}
+    try:
+        from ai.llm import get_provider as get_llm_provider
+        provider = get_llm_provider()
+        provider_info = provider.get_model_info()
+    except Exception:
+        provider = None
+        provider_info = {"model": _state["model"]}
+    meta = {"model": provider_info.get("model"), "error": None, "batches": 0}
     notes: Dict[str, str] = {}
 
     groups = [
@@ -989,6 +1000,10 @@ async def generate_study_notes(
         for i in range(0, len(NOTE_SECTIONS), batch_size)
     ]
 
+    from ai.llm import LLMProviderError
+    if provider is None:
+        meta["error"] = "No AI provider configured"
+        return {}, meta
     for gi, group in enumerate(groups):
         section_list = "\n".join(f'- "{s}": <content>' for s in group)
         prompt = NOTES_PROMPT.format(
@@ -1004,7 +1019,15 @@ async def generate_study_notes(
         )
 
         try:
-            raw = await _grok_request(prompt)
+            llm_result = await provider.generate(
+                [
+                    {"role": "system", "content": "Return only valid JSON. Do not use markdown fences."},
+                    {"role": "user", "content": prompt},
+                ],
+                temperature=0.2,
+                max_tokens=4000,
+            )
+            raw = llm_result.text
             parsed = extract_json(raw)
             got = 0
             for sec in group:

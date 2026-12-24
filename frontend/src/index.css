@@ -95,22 +95,41 @@ html {
 }
 
 body {
-  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: 'Source Sans 3', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   background: var(--bg);
   color: var(--text);
   margin: 0;
-  font-size: 15px;
-  line-height: 1.6;
+  font-size: 16px;
+  line-height: 1.65;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   transition: background-color 250ms ease, color 250ms ease;
 }
 
 h1, h2, h3, h4 {
-  font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+  font-family: 'Sora', system-ui, sans-serif;
   font-weight: 700;
   letter-spacing: -0.022em;
 }
+.app-brand span,
+.brand,
+.logo-text {
+  font-family: 'Outfit', system-ui, sans-serif;
+  letter-spacing: -0.03em;
+}
+h1 { font-size: clamp(2rem, 3vw, 2.8rem); line-height: 1.12; }
+h2 { font-size: clamp(1.35rem, 2vw, 1.75rem); line-height: 1.2; }
+h3 { font-size: 1.12rem; line-height: 1.3; }
+p { line-height: 1.68; }
 code, pre, kbd { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace; }
+.math-content { overflow-wrap: anywhere; }
+.math-content .katex-display {
+  margin: 0.75rem 0;
+  padding: 0.35rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.math-content .katex { font-size: 1.08em; }
+.math-content p { margin: 0.35rem 0; }
 .tabular-nums { font-variant-numeric: tabular-nums; }
 
 ::selection { background: color-mix(in srgb, var(--primary) 22%, transparent); }
@@ -362,13 +381,13 @@ input, select, textarea, table, th, td {
   display: flex; align-items: center; justify-content: center;
   box-shadow: inset 0 0 0 1px rgba(255,255,255,0.14);
 }
-.app-brand span { font-family: 'Plus Jakarta Sans', sans-serif; font-weight: 700; font-size: 1.05rem; letter-spacing: -0.025em; }
+.app-brand span { font-family: 'Outfit', sans-serif; font-weight: 700; font-size: 1.08rem; letter-spacing: -0.025em; }
 .app-nav { display: flex; flex-direction: column; gap: 3px; flex: 1; overflow-y: auto; }
 .app-nav a {
   display: flex; align-items: center; gap: 10px;
   padding: 9px 12px; border-radius: 11px;
   color: rgba(255,255,255,0.78); text-decoration: none;
-  font-size: 0.875rem; font-weight: 500; font-family: 'Inter', sans-serif;
+  font-size: 0.875rem; font-weight: 500; font-family: 'Source Sans 3', sans-serif;
   transition: background 160ms ease, color 160ms ease;
   position: relative;
 }
@@ -556,7 +575,7 @@ input, select, textarea, table, th, td {
   border: none;
   border-radius: 10px;
   padding: 8px 15px;
-  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-family: 'Outfit', sans-serif;
   font-size: 0.84rem;
   font-weight: 600;
   cursor: pointer;

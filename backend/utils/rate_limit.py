@@ -6,7 +6,7 @@ Usage as a FastAPI dependency:
     from utils.rate_limit import rate_limit
 
     @router.post("/login")
-    def login(..., _rl=Depends(rate_limit(10, 60))):
+    def login(..., _throttle=Depends(rate_limit(10, 60))):
         ...
 
 Keys are "prefix:client_ip" or "prefix:user_id" for user-based limits.
@@ -40,7 +40,7 @@ def _user_key(user_id: int, prefix: str) -> str:
     return f"{prefix}:user:{user_id}"
 
 
-def rate_limit(limit: int, window_seconds: int, prefix: str = "rl", per_user: bool = False):
+def rate_limit(limit: int, window_seconds: int, prefix: str = "api", per_user: bool = False):
     """
     Returns a FastAPI dependency enforcing `limit` requests per
     `window_seconds` per client IP or per user.

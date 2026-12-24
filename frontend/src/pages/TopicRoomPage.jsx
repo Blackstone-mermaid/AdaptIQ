@@ -17,13 +17,13 @@ import toast from 'react-hot-toast'
 const input = {
   width:'100%', padding:'0.65rem 0.9rem', borderRadius:12,
   border:'1.5px solid var(--border)', fontSize:'0.88rem',
-  fontFamily:'Inter,sans-serif', outline:'none', boxSizing:'border-box',
+  fontFamily:'Source Sans 3,sans-serif', outline:'none', boxSizing:'border-box',
   background:'var(--bg)', color:'var(--text)',
 }
 const sel = {
   width:'100%', padding:'0.6rem 0.8rem', borderRadius:12,
   border:'1.5px solid var(--border)', fontSize:'0.85rem',
-  fontFamily:'Inter,sans-serif', background:'var(--bg)', color:'var(--text)',
+  fontFamily:'Source Sans 3,sans-serif', background:'var(--bg)', color:'var(--text)',
 }
 
 // NOTE_SECTIONS order defined in backend/ai/grok_engine.py
@@ -48,11 +48,13 @@ const QTYPE_LABEL = {
 }
 const AUTO_TYPES = new Set(['mcq','truefalse','assertion_reason'])
 const MODES = [
-  { key:'explain', label:'Explain' },
+  { key:'teacher', label:'Teacher' },
+  { key:'practice', label:'Practice' },
+  { key:'socratic', label:'Socratic' },
+  { key:'revision', label:'Revision' },
   { key:'doubt', label:'Ask Doubt' },
   { key:'examples', label:'Examples' },
   { key:'hint', label:'Hint' },
-  { key:'revision', label:'Oral Revision' },
   { key:'mock_interview', label:'Mock Interview' },
   { key:'next', label:'What Next?' },
 ]
@@ -140,7 +142,7 @@ export default function TopicRoomPage() {
     try {
       await topicsAPI.logEvent(topicId, { event_type: 'mark_revised', payload: { via: 'notes_page' } })
       setRevised(true)
-      toast.success('Marked as revised — RL memory updated')
+      toast.success('Marked as revised — learner memory updated')
       load()
     } catch { toast.error('Failed to log revision') }
   }
@@ -275,7 +277,7 @@ export default function TopicRoomPage() {
   // ---------- tutor / AI explanation ----------
   const [msgs, setMsgs] = useState([])
   const [chatInput, setChatInput] = useState('')
-  const [chatMode, setChatMode] = useState('explain')
+  const [chatMode, setChatMode] = useState('teacher')
   const [sending, setSending] = useState(false)
   const chatEnd = useRef(null)
 
@@ -359,7 +361,7 @@ export default function TopicRoomPage() {
                 <button key={t.key} onClick={() => setTab(t.key)} style={{
                   display:'flex', alignItems:'center', gap:9, padding:'8px 10px', borderRadius:12,
                   border:'none', cursor:'pointer', textAlign:'left', width:'100%',
-                  fontFamily:"'Plus Jakarta Sans', sans-serif", fontSize:'0.83rem', fontWeight: active ? 700 : 550,
+                  fontFamily:"'Sora', sans-serif", fontSize:'0.83rem', fontWeight: active ? 700 : 550,
                   background: active ? 'var(--lavender)' : 'transparent',
                   color: active ? 'var(--primary)' : 'var(--text-soft)',
                 }}>
@@ -662,7 +664,7 @@ export default function TopicRoomPage() {
                     </p>
                     <div style={{ display:'flex', gap:8, justifyContent:'center', flexWrap:'wrap' }}>
                       {[
-                        [`Explain ${topic.name} simply from scratch`, 'explain'],
+                        [`Explain ${topic.name} simply from scratch`, 'teacher'],
                         [`Give me 2 real-world examples of ${topic.name}`, 'examples'],
                         [`Quiz me orally on ${topic.name}`, 'revision'],
                       ].map(([prompt, m]) => (
@@ -830,7 +832,7 @@ export default function TopicRoomPage() {
                               <button key={oi} onClick={() => setAnswer(i, 'selected', oi)}
                                 style={{
                                   textAlign:'left', padding:'0.7rem 1rem', borderRadius:12, cursor:'pointer',
-                                  fontFamily:'Inter,sans-serif', fontSize:'0.86rem',
+                                  fontFamily:'Source Sans 3,sans-serif', fontSize:'0.86rem',
                                   border: selectedOpt ? '2px solid var(--primary)' : '1.5px solid var(--border)',
                                   background: selectedOpt ? 'var(--lavender)' : 'var(--surface)',
                                   color: selectedOpt ? 'var(--primary)' : 'var(--text)',
@@ -845,7 +847,7 @@ export default function TopicRoomPage() {
                         <textarea placeholder={q.type === 'coding' ? 'Write your code / pseudocode here…' : 'Type your answer…'}
                           value={assess.answers[i]?.text_answer || ''}
                           onChange={e => setAnswer(i, 'text_answer', e.target.value)}
-                          style={{ ...input, minHeight: q.type==='long_answer'||q.type==='case' ? 130 : 85, fontFamily: q.type==='coding'?'monospace':'Inter,sans-serif', resize:'vertical' }}/>
+                          style={{ ...input, minHeight: q.type==='long_answer'||q.type==='case' ? 130 : 85, fontFamily: q.type==='coding'?'monospace':'Source Sans 3,sans-serif', resize:'vertical' }}/>
                       )}
                     </Card>
                   ))}

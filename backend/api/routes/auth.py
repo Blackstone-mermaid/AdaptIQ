@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from utils.rate_limit import rate_limit
 
 from database.db import get_db
-from models.models import User, RLState, TopicMastery
+from models.models import User, TopicMastery
 from schemas.schemas import (
     UserCreate,
     UserLogin,
@@ -14,10 +14,6 @@ from schemas.schemas import (
     UserOut,
     OnboardingRequest,
     PreferencesRequest,
-)
-from rl.profile_store import (
-    get_or_create_params,
-    load_rl_profile,
 )
 from utils.auth_utils import (
     hash_password,
@@ -83,11 +79,11 @@ def _create_mastery_records(
 @router.post("/register", response_model=Token)
 def register(
     user_data: UserCreate,
-    _rl=Depends(rate_limit(20, 60, prefix="auth")),
+    _throttle=Depends(rate_limit(20, 60, prefix="auth")),
     db: Session = Depends(get_db),
 ):
     """
-    Register a new user and initialize RL state.
+    Register a new user and     Create the user account.
     """
     email = user_data.email.strip().lower()
     username = user_data.username.strip()
@@ -156,25 +152,6 @@ def register(
     db.add(user)
     db.flush()
 
-    rl_state = RLState(
-        user_id=user.id,
-        current_difficulty="medium",
-        current_topic=None,
-        accuracy_window=0.5,
-        consecutive_correct=0,
-        consecutive_wrong=0,
-        q_table={},
-        last_action=None,
-        last_reward=0.0,
-        total_reward=0.0,
-    )
-
-    db.add(rl_state)
-    db.flush()
-
-    # every user gets their OWN learned-parameter row from day one
-    get_or_create_params(db, user.id, rl_state)
-
     db.commit()
     db.refresh(user)
 
@@ -186,14 +163,13 @@ def register(
         access_token=token,
         token_type="bearer",
         user=UserOut.model_validate(user),
-        rl_profile=load_rl_profile(db, user.id),
     )
 
 
 @router.post("/login", response_model=Token)
 def login(
     credentials: UserLogin,
-    _rl=Depends(rate_limit(20, 60, prefix="auth")),
+    _throttle=Depends(rate_limit(20, 60, prefix="auth")),
     db: Session = Depends(get_db),
 ):
     """
@@ -230,15 +206,10 @@ def login(
         {"sub": user.id}
     )
 
-    # Load THIS user's saved RL weights (Q-table) and learned parameters
-    # from the database. Old accounts are upgraded automatically.
-    rl_profile = load_rl_profile(db, user.id)
-
     return Token(
         access_token=token,
         token_type="bearer",
         user=UserOut.model_validate(user),
-        rl_profile=rl_profile,
     )
 
 

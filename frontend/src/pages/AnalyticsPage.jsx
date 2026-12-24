@@ -181,7 +181,7 @@ export default function AnalyticsPage() {
                 <XAxis dataKey="day" tick={{ fontSize:11, fill:'var(--text-faint)' }}/>
                 <YAxis yAxisId="l" domain={[0,100]} tick={{ fontSize:11, fill:'var(--text-faint)' }}/>
                 <YAxis yAxisId="r" orientation="right" tick={{ fontSize:11, fill:'var(--text-faint)' }}/>
-                <Tooltip contentStyle={{ fontFamily:'Inter', fontSize:12, borderRadius:12, border:'1px solid var(--border)', background:'var(--surface)', color:'var(--text)' }}/>
+                <Tooltip contentStyle={{ fontFamily:'Source Sans 3', fontSize:12, borderRadius:12, border:'1px solid var(--border)', background:'var(--surface)', color:'var(--text)' }}/>
                 <Legend wrapperStyle={{ fontSize:12 }}/>
                 <Line yAxisId="l" connectNulls type="monotone" dataKey="accuracy" stroke="#5846B8" strokeWidth={2.6} dot={{ r:3.5, fill:'#5846B8' }} name="Accuracy %"/>
                 <Line yAxisId="r" type="monotone" dataKey="questions" stroke="#18B6B5" strokeWidth={2.2} strokeDasharray="4 2" dot={{ r:2.5, fill:'#18B6B5' }} name="Questions"/>
@@ -207,7 +207,7 @@ export default function AnalyticsPage() {
                 <PolarAngleAxis dataKey="topic" tick={{ fontSize:10, fill:'var(--text-muted)' }}/>
                 <Radar name="Mastery" dataKey="mastery" stroke="#5846B8" fill="#5846B8" fillOpacity={0.25}/>
                 <Radar name="Retention" dataKey="retention" stroke="#18B6B5" fill="#18B6B5" fillOpacity={0.18}/>
-                <Tooltip contentStyle={{ fontFamily:'Inter', fontSize:12, borderRadius:12, border:'1px solid var(--border)', background:'var(--surface)', color:'var(--text)' }}/>
+                <Tooltip contentStyle={{ fontFamily:'Source Sans 3', fontSize:12, borderRadius:12, border:'1px solid var(--border)', background:'var(--surface)', color:'var(--text)' }}/>
               </RadarChart>
             </ResponsiveContainer>
           ) : (
@@ -259,7 +259,7 @@ export default function AnalyticsPage() {
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--border)"/>
                 <XAxis dataKey="name" tick={{ fontSize:10, fill:'var(--text-faint)' }}/>
                 <YAxis domain={[0,100]} tick={{ fontSize:10, fill:'var(--text-faint)' }}/>
-                <Tooltip contentStyle={{ fontFamily:'Inter', fontSize:12, borderRadius:12, border:'1px solid var(--border)', background:'var(--surface)', color:'var(--text)' }}
+                <Tooltip contentStyle={{ fontFamily:'Source Sans 3', fontSize:12, borderRadius:12, border:'1px solid var(--border)', background:'var(--surface)', color:'var(--text)' }}
                   formatter={(v,n,p)=>[`${v}% mastery · ${p.payload.attempts} questions`,'Subject']}/>
                 <Bar dataKey="mastery" radius={[6,6,0,0]} name="Mastery %">
                   {topSubjects.map((_,i)=><Cell key={i} fill={COLORS[i%COLORS.length]}/>)}
@@ -283,7 +283,7 @@ export default function AnalyticsPage() {
               <CartesianGrid strokeDasharray="3 3" stroke="var(--border)"/>
               <XAxis dataKey="day" tick={{ fontSize:10, fill:'var(--text-faint)' }}/>
               <YAxis tick={{ fontSize:10, fill:'var(--text-faint)' }}/>
-              <Tooltip contentStyle={{ fontFamily:'Inter', fontSize:12, borderRadius:12, border:'1px solid var(--border)', background:'var(--surface)', color:'var(--text)' }}/>
+              <Tooltip contentStyle={{ fontFamily:'Source Sans 3', fontSize:12, borderRadius:12, border:'1px solid var(--border)', background:'var(--surface)', color:'var(--text)' }}/>
               <Bar dataKey="xp" fill="#5846B8" radius={[6,6,0,0]} name="XP"/>
             </BarChart>
           </ResponsiveContainer>

@@ -18,7 +18,6 @@ from models.models import (
     QuizAttempt,
     TopicMastery,
     DailyStats,
-    RLState,
 )
 
 from schemas.schemas import (
@@ -187,51 +186,6 @@ def get_summary(
     )[:3]
 
     # ---------------------------------------------------------
-    # RL Analytics
-    # ---------------------------------------------------------
-
-    rl = (
-        db.query(
-            RLState
-        )
-        .filter(
-            RLState.user_id
-            == current_user.id
-        )
-        .first()
-    )
-
-    if rl:
-
-        rl_learning_stage = (
-            rl.learning_stage
-        )
-
-        rl_policy_confidence = (
-            rl.policy_confidence
-        )
-
-        rl_learning_quality = (
-            rl.learning_quality
-        )
-
-        rl_avg_reward = (
-            rl.avg_reward
-        )
-
-    else:
-
-        rl_learning_stage = (
-            "Bootstrapping"
-        )
-
-        rl_policy_confidence = 0.0
-
-        rl_learning_quality = 0.0
-
-        rl_avg_reward = 0.0
-
-    # ---------------------------------------------------------
     # Last 14 Days  (ONE query instead of 14)
     # ---------------------------------------------------------
 
@@ -389,28 +343,6 @@ def get_summary(
             in strong_topics
         ],
 
-        # RL
-        rl_learning_stage=
-            rl_learning_stage,
-
-        rl_policy_confidence=
-            round(
-                rl_policy_confidence,
-                2,
-            ),
-
-        rl_learning_quality=
-            round(
-                rl_learning_quality,
-                3,
-            ),
-
-        rl_avg_reward=
-            round(
-                rl_avg_reward,
-                3,
-            ),
-
         # Charts
         daily_stats=
             daily_stats,
@@ -421,7 +353,6 @@ def get_summary(
 
     cache_set(cache_key, result, ttl=30)
     return result
-
 
 # =============================================================================
 # ACTIVITY HEATMAP
@@ -638,95 +569,4 @@ def get_response_times(
     ]
 
     cache_set(cache_key, result, ttl=60)
-    return result
-
-
-# =============================================================================
-# RL ANALYTICS
-# =============================================================================
-
-@router.get(
-    "/rl"
-)
-def get_rl_analytics(
-    current_user: User = Depends(
-        get_current_user
-    ),
-    db: Session = Depends(
-        get_db
-    ),
-):
-
-    cache_key = f"u{current_user.id}:rl-analytics"
-    cached = cache_get(cache_key, ttl=15)
-    if cached is not None:
-        return cached
-
-    rl = (
-        db.query(
-            RLState
-        )
-        .filter(
-            RLState.user_id
-            == current_user.id
-        )
-        .first()
-    )
-
-    if not rl:
-
-        return {
-            "message":
-                "RL profile not initialized"
-        }
-
-    result = {
-
-        "learning_stage":
-            rl.learning_stage,
-
-        "policy_confidence":
-            round(
-                rl.policy_confidence,
-                2,
-            ),
-
-        "learning_quality":
-            round(
-                rl.learning_quality,
-                3,
-            ),
-
-        "avg_reward":
-            round(
-                rl.avg_reward,
-                3,
-            ),
-
-        "total_answers":
-            rl.total_answers,
-
-        "episodes":
-            rl.episodes,
-
-        "current_difficulty":
-            rl.current_difficulty,
-
-        "accuracy_window":
-            round(
-                rl.accuracy_window,
-                3,
-            ),
-
-        "last_action":
-            rl.last_action,
-
-        "last_reward":
-            round(
-                rl.last_reward,
-                3,
-            ),
-    }
-
-    cache_set(cache_key, result, ttl=15)
     return result

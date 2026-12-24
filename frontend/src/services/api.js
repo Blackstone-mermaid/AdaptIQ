@@ -29,9 +29,6 @@ export const authAPI = {
 }
 export const quizAPI = {
   submit: d => api.post('/quiz/submit', d),
-  getRLState: () => api.get('/quiz/rl-state'),
-  getRLProfile: (includeQ = false) => api.get('/quiz/rl-profile', { params: { include_q_table: includeQ } }),
-  getRLDataset: (format = 'json') => api.get('/quiz/rl-dataset', { params: { format } }),
   getLearningProgress: () => api.get('/quiz/learning-progress'),
 }
 export const analyticsAPI = {
@@ -40,8 +37,18 @@ export const analyticsAPI = {
   getMastery: () => api.get('/analytics/mastery'),
   getResponseTimes: () => api.get('/analytics/response-times'),
 }
-export const masteryAPI = { getAll: () => api.get('/mastery/') }
-export const recommendationsAPI = { getAll: () => api.get('/recommendations/') }
+export const masteryAPI = {
+  getAll: () => api.get('/mastery/'),
+  getSkills: () => api.get('/mastery/skills'),
+}
+export const recommendationsAPI = {
+  getAll: () => api.get('/recommendations/'),
+  act: (id, status, subsequent_activity = {}) => api.post(`/recommendations/${id}/action`, { status, subsequent_activity }),
+}
+export const revisionsAPI = {
+  getAll: () => api.get('/revisions/'),
+  complete: (id, d) => api.post(`/revisions/${id}/complete`, d),
+}
 export const phi3API = {
   getStatus: () => api.get('/phi3/status'),
   validateSubject: d => api.post('/phi3/validate-subject', d),

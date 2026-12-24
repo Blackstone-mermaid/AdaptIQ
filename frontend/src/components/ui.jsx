@@ -141,7 +141,7 @@ export function Button({ variant = 'primary', size = 'md', children, style = {},
     <button {...rest} style={{
       display:'inline-flex', alignItems:'center', justifyContent:'center', gap:8,
       borderRadius:14, fontWeight:650, cursor: rest.disabled ? 'not-allowed' : 'pointer',
-      fontFamily:"'Plus Jakarta Sans',sans-serif", transition:'transform 150ms ease, box-shadow 150ms ease, opacity 150ms ease',
+      fontFamily:"'Sora',sans-serif", transition:'transform 150ms ease, box-shadow 150ms ease, opacity 150ms ease',
       opacity: rest.disabled ? 0.55 : 1, ...sizes[size], ...variants[variant], ...style,
     }}
       onMouseDown={e=>{ e.currentTarget.style.transform='scale(0.97)' }}
@@ -193,7 +193,7 @@ export function PageHeader({ title, subtitle, icon: Icon, actions, eyebrow, brea
             </nav>
           )}
           {eyebrow && <div style={{ fontSize:'0.72rem', fontWeight:700, letterSpacing:'0.06em', textTransform:'uppercase', color:'var(--primary)', marginBottom:2 }}>{eyebrow}</div>}
-          <h1 style={{ margin:0, fontSize:'clamp(1.3rem, 2vw, 1.55rem)', fontWeight:800, fontFamily:"'Plus Jakarta Sans',sans-serif", color:'var(--text)' }}>{title}</h1>
+          <h1 style={{ margin:0, fontSize:'clamp(1.3rem, 2vw, 1.55rem)', fontWeight:800, fontFamily:"'Sora',sans-serif", color:'var(--text)' }}>{title}</h1>
           {subtitle && <p style={{ margin:'4px 0 0', fontSize:'0.88rem', color:'var(--text-muted)', lineHeight:1.5 }}>{subtitle}</p>}
         </div>
       </div>
@@ -233,7 +233,7 @@ export function StatCard({ icon: Icon, art, label, value, sub, tone = 'primary',
       <div style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start', gap:10 }}>
         <div style={{ minWidth:0 }}>
           <div style={{ fontSize:'0.72rem', fontWeight:600, color:'var(--text-muted)', letterSpacing:'0.03em', textTransform:'uppercase' }}>{label}</div>
-          <div className="tabular-nums" style={{ fontSize:'1.5rem', fontWeight:700, color:'var(--text)', fontFamily:"'Plus Jakarta Sans',sans-serif", lineHeight:1.15, marginTop:5 }}>{value}</div>
+          <div className="tabular-nums" style={{ fontSize:'1.5rem', fontWeight:700, color:'var(--text)', fontFamily:"'Sora',sans-serif", lineHeight:1.15, marginTop:5 }}>{value}</div>
         </div>
         {art || (Icon && (
           <div style={{

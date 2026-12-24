@@ -1,0 +1,10 @@
+{
+  "configs": [
+    {"name": "bm25", "method": "bm25"},
+    {"name": "dense", "method": "dense"},
+    {"name": "hybrid", "method": "hybrid"},
+    {"name": "hybrid_rerank", "method": "hybrid_rerank"}
+  ],
+  "metrics": ["Recall@K", "MRR", "Precision@K", "citation_correctness"],
+  "dataset": "document_questions.json"
+}

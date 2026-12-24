@@ -17,13 +17,16 @@ function normalizeMath(raw = '') {
       .replace(/\\\[([\s\S]*?)\\\]/g, (_, inner) => `\n$$\n${inner.trim()}\n$$\n`)
       // \( ... \) -> $ ... $
       .replace(/\\\(([\s\S]*?)\\\)/g, (_, inner) => `$${inner.trim()}$`)
+      // LaTeX environments -> display math even if an LLM omitted delimiters.
+      .replace(/\\begin\{(aligned|align|equation|gather)\*?\}([\s\S]*?)\\end\{\1\*?\}/g,
+        (_, env, inner) => `\n$$\n\\begin{${env}}${inner}\\end{${env}}\n$$\n`)
   }).join('')
 }
 
 export default function MarkdownMath({ content = '', className = '' }) {
   const normalized = normalizeMath(content)
   return (
-    <div className={`study-doc ${className}`.trim()}>
+    <div className={`study-doc math-content ${className}`.trim()}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[[rehypeKatex, { strict: false, throwOnError: false }]]}

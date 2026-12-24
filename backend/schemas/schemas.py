@@ -65,12 +65,11 @@ class UserCreate(BaseModel):
         return v
 
     @model_validator(mode='after')
-    @classmethod
-    def validate_passwords_match(cls, data: dict) -> dict:
+    def validate_passwords_match(self):
         """Ensure password and confirm_password match."""
-        if data.get('password') != data.get('confirm_password'):
+        if self.password != self.confirm_password:
             raise ValueError('Passwords do not match')
-        return data
+        return self
 
 
 class UserLogin(BaseModel):
@@ -85,10 +84,6 @@ class Token(BaseModel):
     token_type: str
 
     user: Optional["UserOut"] = None
-
-    # This user's RL weights + learned parameters, loaded from the DB at login
-    rl_profile: Optional[dict] = None
-
 
 # =============================================================================
 # USER
@@ -224,17 +219,7 @@ class AnswerResult(BaseModel):
 
     next_difficulty: str
 
-    rl_action: str
-
-    rl_reason: str
-
     mastery_score: float
-
-    learning_stage: str
-
-    policy_confidence: float
-
-    avg_reward: float
     user: Optional[UserOut] = None
 # =============================================================================
 # TOPIC MASTERY
@@ -262,46 +247,6 @@ class TopicMasteryResponse(BaseModel):
 
 
 TopicMasteryOut = TopicMasteryResponse
-
-
-# =============================================================================
-# RL STATE
-# =============================================================================
-
-class RLStateResponse(BaseModel):
-    current_difficulty: str
-
-    current_topic: Optional[str] = None
-
-    accuracy_window: float
-
-    consecutive_correct: int
-
-    consecutive_wrong: int
-
-    last_action: Optional[str] = None
-
-    last_reward: float
-
-    total_reward: float
-
-    total_answers: int
-
-    episodes: int
-
-    avg_reward: float
-
-    learning_quality: float
-
-    policy_confidence: float
-
-    learning_stage: str
-
-    epsilon: float
-
-    alpha: float
-
-    gamma: float
 
 
 # =============================================================================
@@ -377,18 +322,6 @@ class AnalyticsSummary(BaseModel):
     strong_topics: List[str]
 
     # ---------------------------------------------------------
-    # RL Metrics
-    # ---------------------------------------------------------
-
-    rl_learning_stage: str
-
-    rl_policy_confidence: float
-
-    rl_learning_quality: float
-
-    rl_avg_reward: float
-
-    # ---------------------------------------------------------
     # Charts
     # ---------------------------------------------------------
 
@@ -453,28 +386,6 @@ class MasteryDashboardResponse(BaseModel):
     weak_topics: List[Dict[str, Any]]
 
     total_topics: int
-
-
-# =============================================================================
-# RL DASHBOARD
-# =============================================================================
-
-class RLAnalyticsResponse(BaseModel):
-    difficulty: str
-
-    learning_stage: str
-
-    total_answers: int
-
-    episodes: int
-
-    avg_reward: float
-
-    learning_quality: float
-
-    policy_confidence: float
-
-    accuracy_window: float
 
 
 Token.model_rebuild()

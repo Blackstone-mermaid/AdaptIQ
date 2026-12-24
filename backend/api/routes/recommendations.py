@@ -1,266 +1,136 @@
 from datetime import datetime
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from database.db import get_db
-
 from models.models import (
     User,
-    TopicMastery,
-    RLState,
+    Skill,
+    SkillPrerequisite,
+    LearnerSkillMastery,
+    MasteryUpdate,
+    RecommendationHistory,
 )
+from utils.auth_utils import get_current_user
+from learning.recommendations import RankCandidate, rank_candidates
 
-from schemas.schemas import (
-    RecommendationOut,
-)
-
-from utils.auth_utils import (
-    get_current_user,
-)
-
-from utils.cache import (
-    cache_get,
-    cache_set,
-)
 
 router = APIRouter()
 
 
-@router.get(
-    "/",
-    response_model=list[RecommendationOut],
-)
+class RecommendationAction(BaseModel):
+    status: str
+    subsequent_activity: dict = {}
+
+
+def _prerequisite_readiness(db: Session, skill_id: int, user_id: int) -> float:
+    prerequisite_ids = [
+        row.prerequisite_skill_id
+        for row in db.query(SkillPrerequisite).filter(SkillPrerequisite.skill_id == skill_id).all()
+    ]
+    if not prerequisite_ids:
+        return 1.0
+    probabilities = []
+    for prerequisite_id in prerequisite_ids:
+        row = (
+            db.query(LearnerSkillMastery)
+            .filter(
+                LearnerSkillMastery.user_id == user_id,
+                LearnerSkillMastery.skill_id == prerequisite_id,
+            )
+            .first()
+        )
+        probabilities.append(row.mastery_probability if row else 0.0)
+    return sum(probabilities) / len(probabilities)
+
+
+@router.get("/")
 def get_recommendations(
-    current_user: User = Depends(
-        get_current_user
-    ),
-    db: Session = Depends(
-        get_db
-    ),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
-
-    cache_key = f"u{current_user.id}:recommendations"
-    cached = cache_get(cache_key, ttl=60)
-    if cached is not None:
-        return cached
-
-    recommendations = []
-
-    seen_topics = set()
-
-    masteries = (
-        db.query(TopicMastery)
-        .filter(
-            TopicMastery.user_id
-            == current_user.id
+    skills = db.query(Skill).filter(Skill.is_active == True).all()
+    candidates = []
+    goals = " ".join(current_user.learning_goal or "").lower()
+    now = datetime.utcnow()
+    for skill in skills:
+        mastery = (
+            db.query(LearnerSkillMastery)
+            .filter(
+                LearnerSkillMastery.user_id == current_user.id,
+                LearnerSkillMastery.skill_id == skill.id,
+            )
+            .first()
         )
-        .order_by(
-            TopicMastery.mastery_score.asc()
+        attempts = mastery.attempts if mastery else 0
+        probability = mastery.mastery_probability if mastery else None
+        readiness = _prerequisite_readiness(db, skill.id, current_user.id)
+        updates = (
+            db.query(MasteryUpdate)
+            .filter(MasteryUpdate.user_id == current_user.id, MasteryUpdate.skill_id == skill.id)
+            .order_by(MasteryUpdate.created_at.desc())
+            .limit(1)
+            .all()
         )
-        .all()
-    )
+        revision = 0.0
+        if updates:
+            age_days = max(0.0, (now - updates[0].created_at).total_seconds() / 86400)
+            revision = min(1.0, age_days / 7.0)
+        goal_relevance = 1.0 if goals and (skill.name.lower() in goals or skill.subject.lower() in goals) else 0.25
+        repetition = min(1.0, attempts / 10.0)
+        candidates.append(RankCandidate(
+            skill_id=skill.id,
+            topic=skill.name,
+            mastery_probability=probability,
+            attempts=attempts,
+            prerequisite_readiness=readiness,
+            difficulty_suitability=0.5,
+            revision_urgency=revision,
+            goal_relevance=goal_relevance,
+            repetition=repetition,
+            action_url=f"/quiz",
+        ))
+    ranked = rank_candidates(candidates)
+    for item in ranked:
+        row = RecommendationHistory(
+            user_id=current_user.id,
+            skill_id=item["skill_id"],
+            recommendation_type=item["type"],
+            topic=item["topic"],
+            reason=item["reason"],
+            score=item["score"],
+            action_url=item["action_url"],
+        )
+        db.add(row)
+        db.flush()
+        item["id"] = row.id
+    db.commit()
+    return ranked
 
-    rl_state = (
-        db.query(RLState)
+
+@router.post("/{recommendation_id}/action")
+def act_on_recommendation(
+    recommendation_id: int,
+    payload: RecommendationAction,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if payload.status not in ("accepted", "dismissed"):
+        raise HTTPException(422, "Status must be accepted or dismissed")
+    row = (
+        db.query(RecommendationHistory)
         .filter(
-            RLState.user_id
-            == current_user.id
+            RecommendationHistory.id == recommendation_id,
+            RecommendationHistory.user_id == current_user.id,
         )
         .first()
     )
-
-    now = datetime.utcnow()
-
-    # =========================================================
-    # DUE REVIEWS
-    # =========================================================
-
-    for mastery in masteries:
-
-        if (
-            mastery.attempts > 0
-            and mastery.next_review
-            and mastery.next_review <= now
-        ):
-
-            recommendations.append(
-                RecommendationOut(
-                    type="review",
-                    topic=mastery.topic,
-                    message=f"Review {mastery.topic} today.",
-                    reason=f"Spaced repetition due ({mastery.retention_score:.0f}% retention).",
-                    priority=1,
-                )
-            )
-
-            seen_topics.add(
-                mastery.topic
-            )
-
-    # =========================================================
-    # RL STRUGGLE SIGNAL
-    # =========================================================
-
-    if (
-        rl_state
-        and rl_state.consecutive_wrong >= 3
-        and rl_state.current_topic
-        and rl_state.current_topic
-        not in seen_topics
-    ):
-
-        recommendations.append(
-            RecommendationOut(
-                type="revise",
-                topic=rl_state.current_topic,
-                message=f"Revise {rl_state.current_topic} fundamentals.",
-                reason="Multiple recent incorrect answers detected.",
-                priority=2,
-            )
-        )
-
-        seen_topics.add(
-            rl_state.current_topic
-        )
-
-    # =========================================================
-    # LOW LEARNING QUALITY
-    # =========================================================
-
-    if (
-        rl_state
-        and rl_state.learning_quality < 0
-        and rl_state.current_topic
-        and rl_state.current_topic
-        not in seen_topics
-    ):
-
-        recommendations.append(
-            RecommendationOut(
-                type="revise",
-                topic=rl_state.current_topic,
-                message=f"Reinforce concepts in {rl_state.current_topic}.",
-                reason="Learning quality has recently declined.",
-                priority=2,
-            )
-        )
-
-        seen_topics.add(
-            rl_state.current_topic
-        )
-
-    # =========================================================
-    # WEAK TOPICS
-    # =========================================================
-
-    for mastery in masteries:
-
-        if mastery.topic in seen_topics:
-            continue
-
-        if (
-            mastery.attempts > 0
-            and mastery.mastery_score < 40
-        ):
-
-            recommendations.append(
-                RecommendationOut(
-                    type="revise",
-                    topic=mastery.topic,
-                    message=f"Strengthen your understanding of {mastery.topic}.",
-                    reason=f"Low mastery ({mastery.mastery_score:.0f}%).",
-                    priority=3,
-                )
-            )
-
-            seen_topics.add(
-                mastery.topic
-            )
-
-    # =========================================================
-    # PRACTICE TOPICS
-    # =========================================================
-
-    for mastery in masteries:
-
-        if mastery.topic in seen_topics:
-            continue
-
-        if (
-            mastery.attempts > 0
-            and 40 <= mastery.mastery_score < 75
-        ):
-
-            recommendations.append(
-                RecommendationOut(
-                    type="practice",
-                    topic=mastery.topic,
-                    message=f"Practice more {mastery.topic} questions.",
-                    reason=f"Mastery currently at {mastery.mastery_score:.0f}%.",
-                    priority=4,
-                )
-            )
-
-            seen_topics.add(
-                mastery.topic
-            )
-
-    # =========================================================
-    # ADVANCED TOPICS
-    # =========================================================
-
-    for mastery in masteries:
-
-        if mastery.topic in seen_topics:
-            continue
-
-        if mastery.mastery_score >= 85:
-
-            recommendations.append(
-                RecommendationOut(
-                    type="advance",
-                    topic=mastery.topic,
-                    message=f"Challenge yourself with harder {mastery.topic} questions.",
-                    reason=f"Excellent mastery ({mastery.mastery_score:.0f}%).",
-                    priority=5,
-                )
-            )
-
-            seen_topics.add(
-                mastery.topic
-            )
-
-    # =========================================================
-    # COLD START
-    # =========================================================
-
-    if not recommendations:
-
-        focus_subjects = (
-            current_user.focus_subjects
-            or []
-        )
-
-        for subject in focus_subjects[:3]:
-
-            recommendations.append(
-                RecommendationOut(
-                    type="explore",
-                    topic=subject,
-                    message=f"Start practicing {subject}.",
-                    reason="Selected as a focus subject.",
-                    priority=6,
-                )
-            )
-
-    result = sorted(
-        recommendations,
-        key=lambda rec: (
-            rec.priority,
-            rec.topic,
-        ),
-    )[:6]
-
-    cache_set(cache_key, result, ttl=60)
-    return result
+    if not row:
+        raise HTTPException(404, "Recommendation not found")
+    row.status = payload.status
+    row.acted_at = datetime.utcnow()
+    row.subsequent_activity = payload.subsequent_activity
+    db.commit()
+    return {"id": row.id, "status": row.status}
