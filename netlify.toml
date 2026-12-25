@@ -5,10 +5,10 @@
 [build.environment]
   NODE_VERSION = "22"
 
-# Proxy /api/* to the Render backend when VITE_API_URL is not set
+# Proxy /api/* to the live Railway backend when VITE_API_URL is not set
 [[redirects]]
   from = "/api/*"
-  to = "https://adaptive-learning-backend.onrender.com/api/:splat"
+  to = "https://adaptiq-backend-production.up.railway.app/api/:splat"
   status = 200
   force = true
 
