@@ -16,7 +16,9 @@ python-dotenv==1.0.1
 psycopg[binary]>=3.2.10
 alembic>=1.13.0
 pgvector>=0.3.6
-sentence-transformers>=3.0.0
+# Optional: pulls in PyTorch (~2GB); dense_retrieval.py and reranker.py fall back
+# to hash-development embeddings when omitted (recommended for Render free tier).
+# sentence-transformers>=3.0.0
 pypdf==5.1.0
 
 python-docx==1.1.2

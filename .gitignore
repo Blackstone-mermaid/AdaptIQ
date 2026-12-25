@@ -55,5 +55,8 @@ yarn-error.log*
 dist/
 build/
 
+# Netlify
+.netlify/
+
 # Logs
 *.log

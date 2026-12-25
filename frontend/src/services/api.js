@@ -1,8 +1,13 @@
 import axios from 'axios'
 
-// Use proxy in development, direct URL in production
+// Use proxy in development, direct URL (with /api) or /api proxy in production
 const isDev = import.meta.env.DEV
-const API_URL = isDev ? '/api' : (import.meta.env.VITE_API_URL || '/api')
+const rawApiUrl = import.meta.env.VITE_API_URL?.replace(/\/+$/, '')
+const API_URL = isDev
+  ? '/api'
+  : rawApiUrl
+    ? (rawApiUrl.endsWith('/api') ? rawApiUrl : `${rawApiUrl}/api`)
+    : '/api'
 const api = axios.create({ baseURL: API_URL })
 
 api.interceptors.request.use(cfg => {
