@@ -3,7 +3,7 @@
   publish = "frontend/dist"
 
 [build.environment]
-  NODE_VERSION = "20"
+  NODE_VERSION = "22"
 
 # Proxy /api/* to the Render backend when VITE_API_URL is not set
 [[redirects]]
