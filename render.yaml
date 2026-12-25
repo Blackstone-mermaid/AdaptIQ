@@ -26,7 +26,7 @@ services:
       - key: SECRET_KEY
         sync: false # Set in Render dashboard
       - key: FRONTEND_ORIGINS
-        value: https://adaptive-learning-frontend.onrender.com,http://localhost:5173
+        value: https://adaptiq-app.netlify.app,https://adaptive-learning-frontend.onrender.com,http://localhost:5173
       - key: XAI_API_KEY
         sync: false # Set in Render dashboard
       - key: XAI_MODEL
