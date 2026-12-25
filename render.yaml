@@ -3,7 +3,7 @@ services:
   - type: web
     name: adaptive-learning-frontend
     runtime: static
-    buildCommand: cd frontend && npm install && npm run build
+    buildCommand: cd frontend && rm -f package-lock.json && npm install --no-audit --no-fund && npm run build
     publishPath: frontend/dist
     routes:
       - type: rewrite
