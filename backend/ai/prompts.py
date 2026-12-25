@@ -12,16 +12,37 @@ class PromptTemplate:
 PROMPTS = {
     "quiz_generation": PromptTemplate(
         "quiz_generation",
-        "v1",
-        "You are an expert quiz author. Return only one valid JSON object.",
+        "v2",
+        "You are an expert quiz author. Return only one valid JSON object matching the exact schema requested.",
         """Generate exactly {count} multiple-choice questions for topic "{topic}"{subtopic}.
 Difficulty: {difficulty}.
 Do not repeat these questions: {existing_questions}
-Each question must have exactly 4 unique options, exactly one 0-based correct_answer,
-a non-empty explanation, topic "{topic}", subtopic when applicable, valid difficulty,
-tags, and estimated_time. Return a JSON object with a questions array.
-For skill mapping, include primary_skill only when certain and set skill_mapping_status to
-"validated"; otherwise set "pending_review" and omit primary_skill. Do not invent mappings.""",
+
+Return ONLY a JSON object with this exact shape:
+{{
+  "questions": [
+    {{
+      "question_text": "Clear question text",
+      "options": ["Option A", "Option B", "Option C", "Option D"],
+      "correct_answer": 0,
+      "explanation": "Why the correct answer is right",
+      "topic": "{topic}",
+      "subtopic": "Specific subtopic or null",
+      "difficulty": "{difficulty}",
+      "tags": ["tag1", "tag2"],
+      "estimated_time": 30,
+      "skill_mapping_status": "pending_review"
+    }}
+  ]
+}}
+
+Rules:
+- Use the exact key name "question_text" (not "question").
+- "options" must have exactly 4 unique, non-empty strings.
+- "correct_answer" must be an integer 0, 1, 2, or 3.
+- "difficulty" must be one of "easy", "medium", or "hard".
+- "explanation" must be non-empty.
+- Include "primary_skill" only when certain and set "skill_mapping_status" to "validated"; otherwise set "pending_review" and omit "primary_skill". Do not invent mappings.""",
     ),
     "tutor": PromptTemplate(
         "tutor",

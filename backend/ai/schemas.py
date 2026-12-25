@@ -20,6 +20,18 @@ class GeneratedQuestion(BaseModel):
     skill_mapping_status: str = "pending_review"
     mapping_confidence: Optional[float] = Field(default=None, ge=0, le=1)
 
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_aliases(cls, data):
+        if isinstance(data, dict):
+            normalized = dict(data)
+            if not normalized.get("question_text") and normalized.get("question"):
+                normalized["question_text"] = normalized["question"]
+            if isinstance(normalized.get("difficulty"), str):
+                normalized["difficulty"] = normalized["difficulty"].strip().lower()
+            return normalized
+        return data
+
     @model_validator(mode="after")
     def validate_question(self):
         if self.difficulty not in DIFFICULTIES:
